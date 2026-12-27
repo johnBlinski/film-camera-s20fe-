@@ -270,7 +270,7 @@ class DevelopWorker(context: Context, params: WorkerParameters) : CoroutineWorke
                 // always share a base name; a re-develop gets the fresh frame allocated for it.
                 val frameFromFile = Regex("frame_(\\d+)\\.dng$").find(dngPath)?.groupValues?.get(1)?.toIntOrNull()
                 val frameNo = if (isRedevelop) frame else (frameFromFile ?: frame)
-                val displayFilmLabel = film.displayLabel(engineMode == 1)
+                val displayFilmLabel = film.displayLabel(engineMode == EngineMode.DIGITAL_SIM)
                 val base = "FC_${displayFilmLabel.replace(" ", "")}_" + "%04d".format(java.util.Locale.US, frameNo)
                 val displayName = "$base.jpg"
                 val sidecar = runCatching { org.json.JSONObject(File(dngPath.replace(".dng", ".json")).readText()) }.getOrNull()
