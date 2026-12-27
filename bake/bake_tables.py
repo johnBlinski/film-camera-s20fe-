@@ -283,6 +283,19 @@ def main() -> int:
     log_e = run_tap(pipeline, 10 ** grid, "rgb_in", "log_e_film")
     (10 ** log_e).reshape(args.res_a, args.res_a, args.res_a, 3).astype("<f2").tofile(outdir / "lut_a.f16")
 
+    # Experimental per-stock color balance for Pro 400H (owner-approved):
+    # the baked spektrafilm curve reads yellow; scale the film-layer LUT-A
+    # channels to push the result toward the green/cyan signature of real
+    # Pro 400H. Isolated to this stock; all others are byte-identical.
+    if args.film == "fujifilm_pro_400h":
+        _p = outdir / "lut_a.f16"
+        _a = np.fromfile(_p, dtype=np.float16).astype(np.float32).reshape(-1, 3).copy()
+        _a[:, 0] *= 0.8
+        _a[:, 1] *= 1.1
+        _a[:, 2] *= 1.2
+        _a = np.clip(_a, 0.0, 10.0).astype(np.float16)
+        _a.tofile(_p)
+
     wires = {
         "reference_commit": REF_COMMIT,
         "film": args.film, "print": (None if args.positive else args.print_id),

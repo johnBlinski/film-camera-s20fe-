@@ -176,8 +176,6 @@ enum class Film(
         path = FilmPath.NEGATIVE_PRINT,
         grainScaleDefault = 0.4f,
         printGammaDefault = 0.88f,
-        printGammaRDefault = 0.92f,
-        printGammaBDefault = 1.08f,
     ),
     VELVIA_100(
         profileId = "fujifilm_velvia_100",
