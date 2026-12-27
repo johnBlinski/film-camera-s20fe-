@@ -65,6 +65,17 @@ enum class Film(
      *  (identical for every film in spektrafilm; per-film deviations tried in
      *  beta.44 were unsourced and reverted in beta.47). */
     val scatterScaleDefault: Float = 1f,
+    /** Scanner white/black level correction defaults (spektrafilm ScannerParams). */
+    val scannerWhiteCorrectionDefault: Boolean = false,
+    val scannerBlackCorrectionDefault: Boolean = false,
+    val scannerWhiteLevelDefault: Float = 0.98f,
+    val scannerBlackLevelDefault: Float = 0.01f,
+    /** Film density curve gamma default (spektrafilm FilmRenderingParams). */
+    val densityCurveGammaDefault: Float = 1.0f,
+    /** Glare (scan veil) defaults (spektrafilm GlareParams). */
+    val glarePercentDefault: Float = 0.03f,
+    val glareRoughnessDefault: Float = 0.7f,
+    val glareBlurDefault: Float = 0.5f,
     /** beta.73: Digital Sim (Mode B) verified-real-film gate. True only for
      *  stocks whose Mode B pack passed measured-patch + detailed-look A/B
      *  verification against real film prints (Gold 200 / Portra 400 first).

@@ -37,6 +37,8 @@ Java_com_filmcamera_engine_NativeFilmEngine_nativeDevelop(
     jfloat dirAmount, jfloat dirSpread, jfloat unsharpScale, jboolean bwCorrection,
     jfloat printGamma, jfloat printGammaR, jfloat printGammaG, jfloat printGammaB,
     jfloat lensBlurUm, jfloat scannerBlurUm, jfloat viewGlare,
+    jboolean scannerWhiteCorrection, jboolean scannerBlackCorrection, jfloat scannerWhiteLevel, jfloat scannerBlackLevel,
+    jfloat densityCurveGamma, jfloat glarePercent, jfloat glareRoughness, jfloat glareBlur,
     jfloat preflashExposure, jfloat preflashM, jfloat preflashY,
     jfloat filtrationM, jfloat filtrationY,
     jfloat diffusionStrength, jint diffusionFamily, jfloat diffusionSize, jfloat diffusionWarmth,
@@ -84,6 +86,14 @@ Java_com_filmcamera_engine_NativeFilmEngine_nativeDevelop(
   params.printGammaB = fin(printGammaB, 1.f);
   params.lensBlurUm = fin(lensBlurUm, 0.f);
   params.scannerBlurUm = fin(scannerBlurUm, 6.f);
+  params.scannerWhiteCorrection = scannerWhiteCorrection != JNI_FALSE;
+  params.scannerBlackCorrection = scannerBlackCorrection != JNI_FALSE;
+  params.scannerWhiteLevel = fin(scannerWhiteLevel, 0.98f);
+  params.scannerBlackLevel = fin(scannerBlackLevel, 0.01f);
+  params.densityCurveGamma = fin(densityCurveGamma, 1.f);
+  params.glarePercent = fin(glarePercent, 0.03f);
+  params.glareRoughness = fin(glareRoughness, 0.7f);
+  params.glareBlur = fin(glareBlur, 0.5f);
   params.viewGlare = fin(viewGlare, fc::kDefaultViewGlare);
   params.preflashExposure = fin(preflashExposure, 0.f);
   params.preflashM = fin(preflashM, 0.f);
