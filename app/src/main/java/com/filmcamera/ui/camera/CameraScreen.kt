@@ -632,7 +632,7 @@ private fun BottomDock(
     // capsule + EV chip + settings always fit the row (never clipped).
     val screenWdp = LocalConfiguration.current.screenWidthDp.dp
     val lensCount = lenses.size.coerceAtLeast(1)
-    val lensSegW = ((screenWdp - 40.dp - 56.dp - 24.dp - 8.dp - 64.dp) / lensCount)
+    val lensSegW = ((screenWdp - 40.dp - 56.dp - 24.dp - 8.dp - 64.dp - 88.dp) / lensCount)
         .coerceIn(36.dp, 52.dp)
     val evChipW = (screenWdp - 40.dp - (lensSegW * lensCount + 8.dp) - 56.dp - 24.dp)
         .coerceAtLeast(40.dp)
@@ -713,6 +713,30 @@ private fun BottomDock(
                 description = settingsDesc,
                 buttonSize = 56.dp,
             )
+            // Realistic lighting toggle: disables Auto print exposure (placement)
+            // for the next shot, keeping exposure metered.
+            val realisticState = remember { mutableStateOf(Prefs.realisticLighting) }
+            Box(
+                modifier = Modifier
+                    .height(56.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(if (realisticState.value) accent.copy(alpha = 0.25f) else Color(0xFF1C1C1E).copy(alpha = 0.85f))
+                    .border(1.dp, if (realisticState.value) accent else Color.White.copy(alpha = 0.12f), RoundedCornerShape(16.dp))
+                    .clickable {
+                        realisticState.value = !realisticState.value
+                        Prefs.realisticLighting = realisticState.value
+                        if (hapticsOn) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    }
+                    .semantics { contentDescription = "Realistic lighting: ${if (realisticState.value) "on" else "off"}" },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "Realistic",
+                    style = FilmTokens.DataTextStyle.copy(fontSize = 10.sp),
+                    color = if (realisticState.value) accent else Color.White,
+                    maxLines = 1,
+                )
+            }
         }
 
         // ── Row 2: film selector — iOS-style text carousel ───────────────────

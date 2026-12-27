@@ -47,6 +47,10 @@ object Prefs {
         var haptics: Boolean
             get() = runCatching { sp.getBoolean("haptics", true) }.getOrDefault(true)
             set(v) = sp.edit().putBoolean("haptics", v).apply()
+        // Realistic lighting: disables Auto print exposure (placement) for next shot.
+        var realisticLighting: Boolean
+            get() = runCatching { sp.getBoolean("realistic_lighting", false) }.getOrDefault(false)
+            set(v) = sp.edit().putBoolean("realistic_lighting", v).apply()
         var exportDng: Boolean
             get() = runCatching { sp.getBoolean("export_dng", false) }.getOrDefault(false)
             set(v) = sp.edit().putBoolean("export_dng", v).apply()
@@ -114,6 +118,9 @@ object Prefs {
     var haptics: Boolean
         get() = prefsCached.haptics
         set(v) { prefsCached.haptics = v }
+    var realisticLighting: Boolean
+        get() = prefsCached.realisticLighting
+        set(v) { prefsCached.realisticLighting = v }
     var exportDng: Boolean
         get() = prefsCached.exportDng
         set(v) { prefsCached.exportDng = v }

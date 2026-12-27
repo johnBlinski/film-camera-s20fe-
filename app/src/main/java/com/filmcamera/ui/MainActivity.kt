@@ -516,7 +516,7 @@ class MainActivity : ComponentActivity() {
                                 sceneEv = state.evComp,  // wheel EV only; metering bias is capture-side only (beta.41: excluded from sceneEv — printFactor double-compensated placement-renormalized prints ~1.2EV dark at +2EV bias)
                                 starFilterType = com.filmcamera.engine.DEFAULT_STAR_FILTER_TYPE,  // automatic star filter on normal shots
                                 engineMode = Prefs.engineMode.ordinal,
-                                autoPrintExposure = Prefs.engineMode != com.filmcamera.engine.EngineMode.DIGITAL_SIM,  // B capture default: placement-lite OFF (opt-in via sheet)
+                                autoPrintExposure = Prefs.engineMode != com.filmcamera.engine.EngineMode.DIGITAL_SIM && !Prefs.realisticLighting,  // B capture default: placement-lite OFF (opt-in via sheet)
                                 drMode = Prefs.drMode,  // beta.82 T2
                                 drGainEv = raw.drGainEv,
                             )
