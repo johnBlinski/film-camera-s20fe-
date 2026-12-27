@@ -2239,6 +2239,7 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
     });
   }
   progress(0.90f);
+  }
   const auto tEnc0 = std::chrono::steady_clock::now();
   Mat3 toGamut = (prm.gamut == 1) ? proPhotoToP3() : proPhotoToSrgb();
   const int ow = img.w;
