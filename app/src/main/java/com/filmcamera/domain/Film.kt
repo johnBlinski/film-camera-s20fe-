@@ -79,6 +79,8 @@ enum class Film(
         accentArgb = 0xFFE8A87CL,
         path = FilmPath.NEGATIVE_PRINT,
         // beta.82: removed from Digital lineup (owner: keep Classic Chrome + Velvia only; rest cherry-picked from bastibe)
+        simOnly = true,
+        simVerified = true,
     ),
     GOLD_200(
         profileId = "kodak_gold_200",
@@ -95,7 +97,6 @@ enum class Film(
         // cube core (TomPoczos/PoLUT Gold200_Classic_Normal @8172157, GPL-3.0;
         // owner directive: online extraction as reference, Mode A explicitly
         // NOT the reference; shipped grid vs PoLUT cascade dE00 mean 0.19).
-        simVerified = true,
         // post-beta.83 local (owner: autoshot-first app, JPEG used as-is):
         // Mode A default halation scale 3.0x the calibrated pack coefficient
         // (0.174) -- at 1.0x the renormalized Mode A form measured ~half
@@ -107,6 +108,8 @@ enum class Film(
         // Slider still per-photo adjustable; see VERIFY.md.
         halationScaleDefault = 3.0f,
         digitalHalationScaleDefault = 2.0f,
+        simVerified = true,
+        grainScaleDefault = 0.65f,  // published PGI 44 (crunchier than Portra 400); restores per-film texture signature
     ),
     FUJI_C200(
         profileId = "fujifilm_c200",
@@ -115,6 +118,7 @@ enum class Film(
         iso = 200,
         accentArgb = 0xFF4FAE7BL,
         path = FilmPath.NEGATIVE_PRINT,
+        grainScaleDefault = 0.5f,
     ),
     /**
      * Fujifilm Provia 100F (spektrafilm fujifilm_provia_100f, positive scan
@@ -132,7 +136,7 @@ enum class Film(
         path = FilmPath.POSITIVE_SCAN,
         simLabel = "Classic Chrome",
         halationScaleDefault = 0f,  // beta.82 T5: no analog halation on bastibe digital cores
-        simVerified = true,  // beta.78: pevaPipe gentle; washed documentary character is intended (owner visual approval)
+        simVerified = true,
     ),
     // --- Added from the pinned spektrafilm tree (profile info.type/target_print verified
     // in data/profiles/*.json at the pin; see docs/VERIFY.md). Paper = target_print. ---
@@ -143,6 +147,7 @@ enum class Film(
         iso = 100,
         accentArgb = 0xFF5B8DEFL,
         path = FilmPath.NEGATIVE_PRINT,
+        simOnly = true,
     ),
     PORTRA_800(
         profileId = "kodak_portra_800",
@@ -151,6 +156,7 @@ enum class Film(
         iso = 800,
         accentArgb = 0xFFB07CC6L,
         path = FilmPath.NEGATIVE_PRINT,
+        simOnly = true,
     ),
     PRO_400H(
         profileId = "fujifilm_pro_400h",
@@ -159,6 +165,7 @@ enum class Film(
         iso = 400,
         accentArgb = 0xFF7FB5A8L,
         path = FilmPath.NEGATIVE_PRINT,
+        simOnly = true,
     ),
     VELVIA_100(
         profileId = "fujifilm_velvia_100",
@@ -168,7 +175,8 @@ enum class Film(
         accentArgb = 0xFF66BB6AL,
         path = FilmPath.POSITIVE_SCAN,
         halationScaleDefault = 0f,  // beta.82 T5
-        simVerified = true,  // beta.82: bastibe velvia measured LUT core (beta.81); Digital lineup kept slot
+        simOnly = true,
+        simVerified = true,
     ),
     // --- Digital-only bastibe measured-LUT sims (beta.82, owner cherry-pick).
     // No spektrafilm film profile exists for these sims; packs_sim only. ---
@@ -180,8 +188,8 @@ enum class Film(
         accentArgb = 0xFF5B8C5AL,
         halationScaleDefault = 0f,  // beta.82 T5
         path = FilmPath.POSITIVE_SCAN,
-        simVerified = true,
         simOnly = true,
+        simVerified = true,
     ),
     BASTIBE_ASTIA(
         profileId = "bastibe_astia",
@@ -191,7 +199,6 @@ enum class Film(
         accentArgb = 0xFFC98A9AL,
         halationScaleDefault = 0f,  // beta.82 T5
         path = FilmPath.POSITIVE_SCAN,
-        simVerified = true,
         simOnly = true,
     ),
     BASTIBE_PRONEGHI(
@@ -202,7 +209,6 @@ enum class Film(
         accentArgb = 0xFFD9A05BL,
         halationScaleDefault = 0f,  // beta.82 T5
         path = FilmPath.NEGATIVE_PRINT,
-        simVerified = true,
         simOnly = true,
     ),
     BASTIBE_PRONEGSTD(
@@ -213,7 +219,6 @@ enum class Film(
         accentArgb = 0xFFB9C4ADL,
         halationScaleDefault = 0f,  // beta.82 T5
         path = FilmPath.NEGATIVE_PRINT,
-        simVerified = true,
         simOnly = true,
     ),
     KODACHROME_64(
@@ -223,6 +228,7 @@ enum class Film(
         iso = 64,
         accentArgb = 0xFFE2574CL,
         path = FilmPath.POSITIVE_SCAN,
+        grainScaleDefault = 0.2f,
     ),
     // --- Added round: the remaining filming stocks in the same pinned spektrafilm tree.
     // Paper = each profile's info.target_print (verified in data/profiles/*.json at the pin):
@@ -236,6 +242,7 @@ enum class Film(
         iso = 160,
         accentArgb = 0xFFD8BFA3L,
         path = FilmPath.NEGATIVE_PRINT,
+        simOnly = true,
     ),
     XTRA_400(
         profileId = "fujifilm_xtra_400",
@@ -245,6 +252,7 @@ enum class Film(
         accentArgb = 0xFF4A90D9L,
         path = FilmPath.NEGATIVE_PRINT,
         // beta.82: removed from Digital lineup (owner: keep Classic Chrome + Velvia only; rest cherry-picked from bastibe)
+        simOnly = true,
     ),
     ULTRAMAX_400(
         profileId = "kodak_ultramax_400",
@@ -253,6 +261,7 @@ enum class Film(
         iso = 400,
         accentArgb = 0xFFFF8A3DL,
         path = FilmPath.NEGATIVE_PRINT,
+        simOnly = true,
     ),
     EKTACHROME_100(
         profileId = "kodak_ektachrome_100",
@@ -261,6 +270,7 @@ enum class Film(
         iso = 100,
         accentArgb = 0xFF7DD3FCL,
         path = FilmPath.POSITIVE_SCAN,
+        simOnly = true,
     ),
     VISION3_50D(
         profileId = "kodak_vision3_50d",
@@ -270,6 +280,7 @@ enum class Film(
         accentArgb = 0xFF9FB6C3L,
         path = FilmPath.NEGATIVE_PRINT,
         altPaperProfileId = "kodak_portra_endura",
+        simOnly = true,
     ),
     VISION3_250D(
         profileId = "kodak_vision3_250d",
@@ -279,6 +290,7 @@ enum class Film(
         accentArgb = 0xFF7FA6B8L,
         path = FilmPath.NEGATIVE_PRINT,
         altPaperProfileId = "kodak_portra_endura",
+        simOnly = true,
     ),
     VISION3_200T(
         profileId = "kodak_vision3_200t",
@@ -288,6 +300,7 @@ enum class Film(
         accentArgb = 0xFFD9A05AL,
         path = FilmPath.NEGATIVE_PRINT,
         altPaperProfileId = "kodak_portra_endura",
+        simOnly = true,
     ),
     VISION3_500T(
         profileId = "kodak_vision3_500t",
@@ -297,6 +310,7 @@ enum class Film(
         accentArgb = 0xFFE08A3CL,
         path = FilmPath.NEGATIVE_PRINT,
         altPaperProfileId = "kodak_portra_endura",
+        simOnly = true,
     ),
     VERITA_200D(
         profileId = "kodak_verita_200d",
@@ -306,6 +320,7 @@ enum class Film(
         accentArgb = 0xFFE4572EL,
         path = FilmPath.NEGATIVE_PRINT,
         altPaperProfileId = "kodak_portra_endura",
+        simOnly = true,
     );
 
     /** Edge-print label echoing film rebate markings (spec §11.3), e.g. "PORTRA 400 ▸ 14 ▸ 14A". */
@@ -326,16 +341,13 @@ enum class Film(
      *  cross-mode re-develop (same DNG). Self when visible in target mode. */
     fun counterpartForMode(digital: Boolean): Film = if (digital) when (this) {
         CLASSIC_CHROME, VELVIA_100 -> this
-        PORTRA_400, PRO_400H -> BASTIBE_PRONEGHI
-        PORTRA_160 -> BASTIBE_PRONEGSTD
-        FUJI_C200, EKTACHROME_100 -> BASTIBE_ASTIA
-        else -> visibleFilms(true).firstOrNull() ?: this
+        KODACHROME_64, EKTACHROME_100, FUJI_C200,
+        BASTIBE_PROVIA, BASTIBE_ASTIA -> CLASSIC_CHROME
+        else -> GOLD_200
     } else when (this) {
-        BASTIBE_PROVIA -> CLASSIC_CHROME
-        BASTIBE_ASTIA -> EKTACHROME_100
-        BASTIBE_PRONEGHI -> PORTRA_400
-        BASTIBE_PRONEGSTD -> PORTRA_160
-        else -> if (simOnly) PORTRA_400 else this
+        BASTIBE_PROVIA, BASTIBE_ASTIA -> CLASSIC_CHROME
+        BASTIBE_PRONEGHI, BASTIBE_PRONEGSTD -> GOLD_200
+        else -> if (simOnly) GOLD_200 else this
     }
 
     companion object {
