@@ -428,7 +428,7 @@ fun RollScreen(
                                     modifier = Modifier
                                         .align(Alignment.BottomCenter)
                                         .fillMaxWidth()
-                                        .height(26.dp)
+                                        .height(22.dp)
                                         .background(barColor)
                                         .padding(horizontal = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically,
@@ -436,28 +436,17 @@ fun RollScreen(
                                 ) {
                                     Text(
                                         text = photo.filmLabel ?: "Film Camera",
-                                        style = FilmTokens.DataTextStyle,
+                                        style = FilmTokens.DataTextStyle.copy(fontSize = 10.sp),
                                         color = Color.White,
                                         maxLines = 1, softWrap = false,
                                     )
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        if (photo.modeLabel != null) {
-                                            Text(
-                                                text = photo.modeLabel,
-                                        style = FilmTokens.DataTextStyle,
-                                                color = Color.White,
-                                                maxLines = 1, softWrap = false,
-                                            )
-                                            if (photo.focalMm > 0) Spacer(Modifier.width(8.dp))
-                                        }
-                                        if (photo.focalMm > 0) {
-                                            Text(
-                                                text = "${photo.focalMm}mm",
-                                        style = FilmTokens.DataTextStyle,
-                                                color = Color.White,
-                                                maxLines = 1, softWrap = false,
-                                            )
-                                        }
+                                    if (photo.modeLabel != null) {
+                                        Text(
+                                            text = photo.modeLabel,
+                                            style = FilmTokens.DataTextStyle.copy(fontSize = 10.sp),
+                                            color = Color.White,
+                                            maxLines = 1, softWrap = false,
+                                        )
                                     }
                                 }
                                 if (isSel) {
