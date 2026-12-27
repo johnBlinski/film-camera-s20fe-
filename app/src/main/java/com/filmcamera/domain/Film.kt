@@ -171,6 +171,7 @@ enum class Film(
         path = FilmPath.NEGATIVE_PRINT,
         grainScaleDefault = 0.4f,
         printGammaDefault = 0.88f,
+        simOnly = true,  // hidden: real Pro 400H is green/cyan, baked curve currently reads yellow; needs verified correction
     ),
     VELVIA_100(
         profileId = "fujifilm_velvia_100",
