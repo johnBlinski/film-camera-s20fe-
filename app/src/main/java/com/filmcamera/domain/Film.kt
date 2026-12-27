@@ -78,9 +78,10 @@ enum class Film(
         iso = 400,
         accentArgb = 0xFFE8A87CL,
         path = FilmPath.NEGATIVE_PRINT,
-        // beta.82: removed from Digital lineup (owner: keep Classic Chrome + Velvia only; rest cherry-picked from bastibe)
-        simOnly = true,
         simVerified = true,
+        grainScaleDefault = 0.4f,
+        printGammaDefault = 0.96f,
+        scatterScaleDefault = 1.25f,
     ),
     GOLD_200(
         profileId = "kodak_gold_200",
