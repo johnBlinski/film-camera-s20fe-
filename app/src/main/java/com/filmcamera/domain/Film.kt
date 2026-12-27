@@ -83,7 +83,6 @@ enum class Film(
         iso = 400,
         accentArgb = 0xFFE8A87CL,
         path = FilmPath.NEGATIVE_PRINT,
-        simVerified = true,
         grainScaleDefault = 0.4f,
         printGammaDefault = 0.96f,
         scatterScaleDefault = 1.25f,
@@ -114,7 +113,6 @@ enum class Film(
         // Slider still per-photo adjustable; see VERIFY.md.
         halationScaleDefault = 3.0f,
         digitalHalationScaleDefault = 2.0f,
-        simVerified = true,
         grainScaleDefault = 0.65f,  // published PGI 44 (crunchier than Portra 400); restores per-film texture signature
     ),
     FUJI_C200(
@@ -186,7 +184,6 @@ enum class Film(
         path = FilmPath.POSITIVE_SCAN,
         halationScaleDefault = 0f,  // beta.82 T5
         simOnly = true,
-        simVerified = true,
     ),
     // --- Digital-only bastibe measured-LUT sims (beta.82, owner cherry-pick).
     // No spektrafilm film profile exists for these sims; packs_sim only. ---
@@ -199,7 +196,6 @@ enum class Film(
         halationScaleDefault = 0f,  // beta.82 T5
         path = FilmPath.POSITIVE_SCAN,
         simOnly = true,
-        simVerified = true,
     ),
     BASTIBE_ASTIA(
         profileId = "bastibe_astia",

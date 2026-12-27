@@ -1069,6 +1069,15 @@ def bake_slot(pid: str, entry: dict, out_root: Path):
     d = out_root / pid
     d.mkdir(parents=True, exist_ok=True)
     (d / "sim_lut.f16").write_bytes(lut_bytes)
+    # Experimental saturation reduction for Classic Chrome digital core:
+    # bastibe measured LUT is slightly too vivid; desaturate toward luminance.
+    if pid == "bastibe_provia":
+        _a = np.frombuffer(lut_bytes, dtype=np.float16).astype(np.float32).reshape(-1, 3).copy()
+        _lum = _a @ np.array([0.2126, 0.7152, 0.0722], dtype=np.float32)
+        _a = _lum[:, None] + 0.8 * (_a - _lum[:, None])
+        _a = np.clip(_a, 0.0, 10.0).astype(np.float16)
+        lut_bytes = _a.tobytes()
+        (d / "sim_lut.f16").write_bytes(lut_bytes)
     (d / "sim.bin").write_bytes(sim_bin)
     digest = hashlib.sha256(lut_bytes + sim_bin).hexdigest()
     (d / "pack.sha256").write_text(digest + "\n", encoding="utf-8")
