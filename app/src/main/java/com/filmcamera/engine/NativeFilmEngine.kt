@@ -235,7 +235,7 @@ class NativeFilmEngine(private val appContext: Context) : FilmEngine {
                 if (gamut == OutputGamut.SRGB) 0 else 1,
                 appContext.filesDir.absolutePath, rotationDegrees, 0f, 1f, 1f, 0f, 0f, true, 0f,
                 1f, 1f, 1f, 1f, 1f, 1f, 1f, true,
-                1f, 1f, 1f, 1f, 0f, 0f, false, false, 0.98f, 0.01f, 1f, 0.03f, 0.7f, 0.5f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0, 1f, 0f,
+                1f, 1f, 1f, 1f, 0f, 0f, false, false, 0.98f, 0.01f, 1f, 0.03f, 0.7f, 0.5f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0, 1f, 0f,
                 STAR_FILTER_OFF,
                 EngineMode.SPEKTRAFILM.ordinal,
                 0, 0f, 1f, 1f, 0f,
