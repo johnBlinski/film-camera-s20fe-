@@ -984,9 +984,9 @@ private fun RedevelopSheet(
     var unsharpScale by remember { mutableStateOf(saved?.unsharpScale ?: 1f) }
     var bwCorrection by remember { mutableStateOf(saved?.bwCorrection ?: true) }
     var printGamma by remember { mutableStateOf(engPick(saved?.printGamma, selected.printGammaDefault)) }
-    var printGammaR by remember { mutableStateOf(engPick(saved?.printGammaR, 1f)) }
-    var printGammaG by remember { mutableStateOf(engPick(saved?.printGammaG, 1f)) }
-    var printGammaB by remember { mutableStateOf(engPick(saved?.printGammaB, 1f)) }
+    var printGammaR by remember { mutableStateOf(engPick(saved?.printGammaR, selected.printGammaRDefault)) }
+    var printGammaG by remember { mutableStateOf(engPick(saved?.printGammaG, selected.printGammaGDefault)) }
+    var printGammaB by remember { mutableStateOf(engPick(saved?.printGammaB, selected.printGammaBDefault)) }
     var lensBlurUm by remember { mutableStateOf(saved?.lensBlurUm ?: 0f) }
     var scannerBlurUm by remember {
         mutableStateOf(saved?.scannerBlurUm ?: when (effectiveMode) {
@@ -1039,9 +1039,9 @@ private fun RedevelopSheet(
                 grainSize = (selected.grainSizeDefault * 2.8f).coerceAtMost(3f)
                 scatterScale = selected.scatterScaleDefault
                 printGamma = selected.printGammaDefault
-                printGammaR = 1f
-                printGammaG = 1f
-                printGammaB = 1f
+                printGammaR = selected.printGammaRDefault
+                printGammaG = selected.printGammaGDefault
+                printGammaB = selected.printGammaBDefault
                 scannerBlurUm = 6f
                 bloomScale = 0.8f
                 viewGlare = DEFAULT_VIEW_GLARE
@@ -1052,9 +1052,9 @@ private fun RedevelopSheet(
                 grainSize = selected.grainSizeDefault
                 scatterScale = selected.scatterScaleDefault
                 printGamma = selected.printGammaDefault
-                printGammaR = 1f
-                printGammaG = 1f
-                printGammaB = 1f
+                printGammaR = selected.printGammaRDefault
+                printGammaG = selected.printGammaGDefault
+                printGammaB = selected.printGammaBDefault
                 // Mode-differentiated resets (post-beta.87 audit fix #1):
                 // without these, switching Scanner->Spektra kept bloom 0.8.
                 // Conservative default restored after beta.90: size-3 grain

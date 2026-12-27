@@ -477,9 +477,9 @@ class DevelopWorker(context: Context, params: WorkerParameters) : CoroutineWorke
             val printGammaEff = if (printGamma < 0f) film.printGammaDefault else printGamma
             // Veil sentinel: Path N reference veil; Digital has no analog veil.
             val viewGlareEff = if (viewGlare >= 0f) viewGlare else if (simModeEff) 0f else DEFAULT_VIEW_GLARE
-            val printGammaREff = if (printGammaR < 0f) 1f else printGammaR
-            val printGammaGEff = if (printGammaG < 0f) 1f else printGammaG
-            val printGammaBEff = if (printGammaB < 0f) 1f else printGammaB
+            val printGammaREff = if (printGammaR < 0f) film.printGammaRDefault else printGammaR
+            val printGammaGEff = if (printGammaG < 0f) film.printGammaGDefault else printGammaG
+            val printGammaBEff = if (printGammaB < 0f) film.printGammaBDefault else printGammaB
             val jobKey = "${dng.absolutePath}|$frame|${System.nanoTime()}"
             val data = workDataOf(
                 KEY_DNG_PATH to dng.absolutePath,

@@ -56,6 +56,11 @@ enum class Film(
      *  in beta.44 and reverted in beta.47 as unsourced. Field retained so the
      *  sheet/worker wiring stays uniform. */
     val printGammaDefault: Float = 1.0f,  // pinned reference print morph inactive; beta.90 gamma 1.15 yellowed foliage and invalidated placement calibration
+    /** Experimental per-channel print-gamma defaults. Only set for stocks with a
+     *  verified signature correction; defaults are identity (1.0) for all others. */
+    val printGammaRDefault: Float = 1.0f,
+    val printGammaGDefault: Float = 1.0f,
+    val printGammaBDefault: Float = 1.0f,
     /** In-emulsion scatter default. Universal 1.0 = reference scatter_amount
      *  (identical for every film in spektrafilm; per-film deviations tried in
      *  beta.44 were unsourced and reverted in beta.47). */
@@ -171,7 +176,8 @@ enum class Film(
         path = FilmPath.NEGATIVE_PRINT,
         grainScaleDefault = 0.4f,
         printGammaDefault = 0.88f,
-        simOnly = true,  // hidden: real Pro 400H is green/cyan, baked curve currently reads yellow; needs verified correction
+        printGammaRDefault = 0.92f,
+        printGammaBDefault = 1.08f,
     ),
     VELVIA_100(
         profileId = "fujifilm_velvia_100",
