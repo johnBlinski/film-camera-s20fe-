@@ -20,6 +20,7 @@ import com.filmcamera.engine.DEFAULT_VIEW_GLARE
 import com.filmcamera.engine.DevelopRequest
 import com.filmcamera.engine.EngineNotBakedException
 import com.filmcamera.engine.EngineParams
+import com.filmcamera.engine.EngineMode
 import com.filmcamera.engine.displayLabel
 import com.filmcamera.engine.NativeFilmEngine
 import com.filmcamera.engine.OutputGamut
