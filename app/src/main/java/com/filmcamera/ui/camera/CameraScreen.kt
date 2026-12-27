@@ -718,7 +718,7 @@ private fun BottomDock(
             val realisticState = remember { mutableStateOf(Prefs.realisticLighting) }
             Box(
                 modifier = Modifier
-                    .height(56.dp)
+                    .height(32.dp)
                     .clip(RoundedCornerShape(16.dp))
                     .background(if (realisticState.value) accent.copy(alpha = 0.25f) else Color(0xFF1C1C1E).copy(alpha = 0.85f))
                     .border(1.dp, if (realisticState.value) accent else Color.White.copy(alpha = 0.12f), RoundedCornerShape(16.dp))
@@ -727,12 +727,13 @@ private fun BottomDock(
                         Prefs.realisticLighting = realisticState.value
                         if (hapticsOn) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     }
-                    .semantics { contentDescription = "Realistic lighting: ${if (realisticState.value) "on" else "off"}" },
+                    .semantics { contentDescription = "Realistic lighting: ${if (realisticState.value) "on" else "off"}" }
+                    .padding(horizontal = 10.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     text = "Realistic",
-                    style = FilmTokens.DataTextStyle.copy(fontSize = 10.sp),
+                    style = FilmTokens.DataTextStyle.copy(fontSize = 9.sp),
                     color = if (realisticState.value) accent else Color.White,
                     maxLines = 1,
                 )
