@@ -477,3 +477,17 @@ Core tests ALL PASS and `-fsyntax-only` PASS.
   should be reviewed against future DNG metering logs (no DNGs currently in
   `DCIM/FilmCamera` to back-test). Extreme high-contrast scenes can still trade some
   highlight headroom for shadow lift; HDR bracket remains the fallback for those.
+
+## Savage lineup cleanup (local, pending beta.4)
+
+- Stripped all film stocks without user-verified/correct public-data status from all
+  three modes by hiding them from pickers (simOnly=true, simVerified=false):
+  kept Mode A/C: Fuji C200, Gold 200, Kodachrome 64, Classic Chrome.
+  kept Digital: Gold 200, Classic Chrome, Portra 400, Velvia 100, bastibe Provia.
+  Hidden stocks remain in the enum for old-photo compatibility; counterpartForMode
+  now falls back to a kept stock.
+- Restored per-film grain defaults for the kept stocks from published data:
+  Gold 200 0.65, Fuji C200 0.5, Kodachrome 64 0.2.
+- Core tests updated to the new lineup (4 physics stocks, 18 simOnly) and PASS.
+- Color warmth/signature for Gold and others still needs controlled DNG + reference
+  scans; no hand-tuned color correction was applied.
