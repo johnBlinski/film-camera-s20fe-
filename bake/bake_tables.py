@@ -290,9 +290,9 @@ def main() -> int:
     if args.film == "fujifilm_pro_400h":
         _p = outdir / "lut_a.f16"
         _a = np.fromfile(_p, dtype=np.float16).astype(np.float32).reshape(-1, 3).copy()
-        _a[:, 0] *= 0.8
-        _a[:, 1] *= 1.1
-        _a[:, 2] *= 1.2
+        _a[:, 0] *= 0.9
+        _a[:, 1] *= 1.0
+        _a[:, 2] *= 1.1
         _a = np.clip(_a, 0.0, 10.0).astype(np.float16)
         _a.tofile(_p)
 
