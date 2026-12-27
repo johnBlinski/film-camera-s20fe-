@@ -184,7 +184,6 @@ fun CameraScreen(
     val blinkAlpha = remember { Animatable(0f) }
     // HDR bracket toggle (post-beta.85 local): viewfinder corner button beside
     // Grid (owner: utility row too tight). Prefs-backed; accent tint when on.
-    var hdrOn by remember { mutableStateOf(runCatching { Prefs.hdrBracket }.getOrDefault(false)) }
     // Auto-clear the reticle shortly after focus locks/fails (iOS-like fade-out).
     LaunchedEffect(state.focusState, state.focusPoint) {
         if (state.focusPoint != null && (state.focusState == 1 || state.focusState == 3)) {
@@ -310,8 +309,10 @@ fun CameraScreen(
                     tint = if (state.grid != GridType.OFF) Color(state.film.accentArgb) else Color.White,
                     modifier = Modifier.align(Alignment.TopEnd).padding(12.dp),
                 )
-                // HDR bracket toggle: glass circle with HDR text (no icon),
-                // beside Grid at top-end (owner placement; utility row too tight).
+                // Realistic lighting toggle: glass circle with three 45-degree
+                // stripes, beside Grid at top-end. Enables as-metered exposure
+                // (Auto print exposure OFF) for the next shot.
+                var realisticOn by remember { mutableStateOf(runCatching { Prefs.realisticLighting }.getOrDefault(false)) }
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
@@ -321,18 +322,28 @@ fun CameraScreen(
                         .background(Color(0xFF1C1C1E).copy(alpha = 0.85f))
                         .border(1.dp, Color.White.copy(alpha = 0.12f), CircleShape)
                         .clickable {
-                            hdrOn = !hdrOn
-                            Prefs.hdrBracket = hdrOn
+                            realisticOn = !realisticOn
+                            Prefs.realisticLighting = realisticOn
+                            if (hapticsOn) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         }
-                        .semantics { contentDescription = "HDR bracket merge" },
+                        .semantics { contentDescription = "Realistic lighting" },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(
-                        "HDR",
-                        color = if (hdrOn) Color(state.film.accentArgb) else Color.White,
-                        fontSize = 13.sp,
-                        fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
-                    )
+                    Canvas(modifier = Modifier.size(22.dp)) {
+                        val color = if (realisticOn) Color(state.film.accentArgb) else Color.White
+                        val sw = 2.dp.toPx()
+                        val step = 6.dp.toPx()
+                        for (i in -1..1) {
+                            val offset = i * step
+                            drawLine(
+                                color = color,
+                                start = Offset(size.width * 0.15f + offset, size.height * 0.85f + offset),
+                                end = Offset(size.width * 0.85f + offset, size.height * 0.15f + offset),
+                                strokeWidth = sw,
+                                cap = StrokeCap.Round,
+                            )
+                        }
+                    }
                 }
                 GlassIconButton(
                     onClick = { viewModel.setFlashOn(state.flash != FlashMode.On) },
@@ -632,7 +643,7 @@ private fun BottomDock(
     // capsule + EV chip + settings always fit the row (never clipped).
     val screenWdp = LocalConfiguration.current.screenWidthDp.dp
     val lensCount = lenses.size.coerceAtLeast(1)
-    val lensSegW = ((screenWdp - 40.dp - 56.dp - 24.dp - 8.dp - 64.dp - 88.dp) / lensCount)
+    val lensSegW = ((screenWdp - 40.dp - 56.dp - 24.dp - 8.dp - 64.dp) / lensCount)
         .coerceIn(36.dp, 52.dp)
     val evChipW = (screenWdp - 40.dp - (lensSegW * lensCount + 8.dp) - 56.dp - 24.dp)
         .coerceAtLeast(40.dp)
@@ -713,31 +724,6 @@ private fun BottomDock(
                 description = settingsDesc,
                 buttonSize = 56.dp,
             )
-            // Realistic lighting toggle: disables Auto print exposure (placement)
-            // for the next shot, keeping exposure metered.
-            val realisticState = remember { mutableStateOf(Prefs.realisticLighting) }
-            Box(
-                modifier = Modifier
-                    .height(32.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(if (realisticState.value) accent.copy(alpha = 0.25f) else Color(0xFF1C1C1E).copy(alpha = 0.85f))
-                    .border(1.dp, if (realisticState.value) accent else Color.White.copy(alpha = 0.12f), RoundedCornerShape(16.dp))
-                    .clickable {
-                        realisticState.value = !realisticState.value
-                        Prefs.realisticLighting = realisticState.value
-                        if (hapticsOn) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    }
-                    .semantics { contentDescription = "Realistic lighting: ${if (realisticState.value) "on" else "off"}" }
-                    .padding(horizontal = 10.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = "Realistic",
-                    style = FilmTokens.DataTextStyle.copy(fontSize = 9.sp),
-                    color = if (realisticState.value) accent else Color.White,
-                    maxLines = 1,
-                )
-            }
         }
 
         // ── Row 2: film selector — iOS-style text carousel ───────────────────
