@@ -147,7 +147,10 @@ enum class Film(
         iso = 100,
         accentArgb = 0xFF5B8DEFL,
         path = FilmPath.NEGATIVE_PRINT,
-        simOnly = true,
+        grainScaleDefault = 0.25f,
+        grainSizeDefault = 0.65f,
+        printGammaDefault = 1.12f,
+        scatterScaleDefault = 0.6f,
     ),
     PORTRA_800(
         profileId = "kodak_portra_800",
@@ -165,7 +168,8 @@ enum class Film(
         iso = 400,
         accentArgb = 0xFF7FB5A8L,
         path = FilmPath.NEGATIVE_PRINT,
-        simOnly = true,
+        grainScaleDefault = 0.4f,
+        printGammaDefault = 0.88f,
     ),
     VELVIA_100(
         profileId = "fujifilm_velvia_100",
@@ -242,7 +246,9 @@ enum class Film(
         iso = 160,
         accentArgb = 0xFFD8BFA3L,
         path = FilmPath.NEGATIVE_PRINT,
-        simOnly = true,
+        grainScaleDefault = 0.3f,
+        printGammaDefault = 0.96f,
+        scatterScaleDefault = 0.75f,
     ),
     XTRA_400(
         profileId = "fujifilm_xtra_400",
