@@ -313,6 +313,7 @@ fun CameraScreen(
                 // stripes, beside Grid at top-end. Enables as-metered exposure
                 // (Auto print exposure OFF) for the next shot.
                 var realisticOn by remember { mutableStateOf(runCatching { Prefs.realisticLighting }.getOrDefault(false)) }
+                val haptic = LocalHapticFeedback.current
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
@@ -324,7 +325,7 @@ fun CameraScreen(
                         .clickable {
                             realisticOn = !realisticOn
                             Prefs.realisticLighting = realisticOn
-                            if (hapticsOn) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            if (runCatching { Prefs.haptics }.getOrDefault(true)) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         }
                         .semantics { contentDescription = "Realistic lighting" },
                     contentAlignment = Alignment.Center,
@@ -986,7 +987,7 @@ private fun LensCapsule(
                         .height(56.dp)
                         .clip(RoundedCornerShape(50))
                         .clickable(enabled = enabled) {
-                            if (hapticsOn) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            if (runCatching { Prefs.haptics }.getOrDefault(true)) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onLensSelected(l)
                         }
                         .semantics {
