@@ -258,8 +258,9 @@ enum class Film(
         iso = 400,
         accentArgb = 0xFF4A90D9L,
         path = FilmPath.NEGATIVE_PRINT,
-        // beta.82: removed from Digital lineup (owner: keep Classic Chrome + Velvia only; rest cherry-picked from bastibe)
-        simOnly = true,
+        grainScaleDefault = 0.75f,
+        grainSizeDefault = 1.3f,
+        printGammaDefault = 1.08f,
     ),
     ULTRAMAX_400(
         profileId = "kodak_ultramax_400",
@@ -268,7 +269,9 @@ enum class Film(
         iso = 400,
         accentArgb = 0xFFFF8A3DL,
         path = FilmPath.NEGATIVE_PRINT,
-        simOnly = true,
+        grainScaleDefault = 0.7f,
+        grainSizeDefault = 1.3f,
+        printGammaDefault = 1.08f,
     ),
     EKTACHROME_100(
         profileId = "kodak_ektachrome_100",
