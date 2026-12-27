@@ -113,6 +113,21 @@ neutral RAW render that hold-to-compare flips to in the viewer:
   </tr>
 </table>
 
+## Demo photos
+
+Real frames developed with Film Camera (vivo X200 Pro):
+
+<table>
+  <tr>
+    <td><img src="docs/screenshots/c200-spektra.jpg" alt="Fuji C200 developed with Spektra" width="100%"></td>
+    <td><img src="docs/screenshots/classic-chrome-digital.jpg" alt="Classic Chrome developed with Digital" width="100%"></td>
+  </tr>
+  <tr>
+    <td align="center"><em>Fuji C200 — Spektra</em></td>
+    <td align="center"><em>Classic Chrome — Digital</em></td>
+  </tr>
+</table>
+
 ## Film stocks
 
 | Stock | Film profile | Type |
