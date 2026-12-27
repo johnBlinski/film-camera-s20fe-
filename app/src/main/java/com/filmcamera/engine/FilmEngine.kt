@@ -83,6 +83,17 @@ data class EngineParams(
     val lensBlurUm: Float = 0f,
     /** Scanner lens blur sigma in µm (0 = off). */
     val scannerBlurUm: Float = 6f,
+    /** Scanner white/black level correction (spektrafilm ScannerParams). */
+    val scannerWhiteCorrection: Boolean = false,
+    val scannerBlackCorrection: Boolean = false,
+    val scannerWhiteLevel: Float = 0.98f,
+    val scannerBlackLevel: Float = 0.01f,
+    /** Film density curve gamma (spektrafilm FilmRenderingParams). */
+    val densityCurveGamma: Float = 1.0f,
+    /** Glare percent/roughness/blur (spektrafilm GlareParams). */
+    val glarePercent: Float = 0.03f,
+    val glareRoughness: Float = 0.7f,
+    val glareBlur: Float = 0.5f,
     /** Veiling glare: constant neutral linear veil added after the print B/W correction (Path N only; 0 = off, default 0.1% lifts blacks like a real scan). */
     val viewGlare: Float = DEFAULT_VIEW_GLARE,
     /** Paper preflash exposure (linear, relative mid-grey ≈1; 0 = off; Path N). */

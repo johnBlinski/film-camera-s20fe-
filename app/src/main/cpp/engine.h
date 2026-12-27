@@ -37,10 +37,21 @@ struct EngineParams {
   float printGammaR = 1.f, printGammaG = 1.f, printGammaB = 1.f;
   float lensBlurUm = 0.f;
   float scannerBlurUm = 6.f;  // conservative Mode A/C default; Digital explicitly resolves 0
+  /** Scanner white/black correction (spektrafilm ScannerParams). */
+  bool scannerWhiteCorrection = false;
+  bool scannerBlackCorrection = false;
+  float scannerWhiteLevel = 0.98f;
+  float scannerBlackLevel = 0.01f;
+  /** Film density curve gamma (spektrafilm FilmRenderingParams). */
+  float densityCurveGamma = 1.0f;
   /** Veiling glare added as a constant neutral veil in linear ProPhoto after
    *  B/W correction (Path N only; reference add_glare mean = percent/100,
    *  default 0.1% lifts the black floor like a real scan; 0 = off). */
   float viewGlare = kDefaultViewGlare;
+  /** Glare percent/roughness/blur (spektrafilm GlareParams). */
+  float glarePercent = 0.03f;
+  float glareRoughness = 0.7f;
+  float glareBlur = 0.5f;
   float preflashExposure = 0.f;
   float preflashM = 0.f, preflashY = 0.f;
   float filtrationM = 0.f, filtrationY = 0.f;

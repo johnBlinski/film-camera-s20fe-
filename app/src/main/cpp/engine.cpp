@@ -2181,6 +2181,23 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
       });
     }
   }
+  // Glare (spektrafilm GlareParams): spatial veiling glare added as a
+  // gaussian-blurred veil in linear ProPhoto (approximation of the
+  // reference's random lognormal glare). percent/100 is the effective
+  // amount; roughness modulates spatial variation; blur sets sigma.
+  if (prm.glarePercent > 0.f) {
+    const float amt = prm.glarePercent / 100.f;
+    const float sigPx = std::max(0.5f, prm.glareBlur * 4.f);
+    Image3 blurred(img.w, img.h);
+    float sig[3] = {sigPx, sigPx, sigPx};
+    gaussianFilter(img, blurred, sig);
+    parallelBlocks(img.h, [&](int y0, int y1) {
+      const size_t rowElems = (size_t)img.w * 3;
+      for (size_t i = (size_t)y0 * rowElems; i < (size_t)y1 * rowElems; ++i) {
+        img.px[i] += amt * blurred.px[i];
+      }
+    });
+  }
   progress(0.80f);
 
   // Star filter / glints (deliberate camera-filter look; default 8-point):
@@ -2207,10 +2224,21 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
     unsharpMask(img, sharp, pack.f[75], pack.f[76] * prm.unsharpScale);
     img.px.swap(sharp.px);
   }
-  progress(0.90f);
+  // Scanner white/black level correction (spektrafilm ScannerParams).
+  if (prm.scannerWhiteCorrection || prm.scannerBlackCorrection) {
+    parallelBlocks(img.h, [&](int y0, int y1) {
+      const size_t rowElems = (size_t)img.w * 3;
+      for (size_t i = (size_t)y0 * rowElems; i < (size_t)y1 * rowElems; i += 3) {
+        for (int c = 0; c < 3; ++c) {
+          float v = img.px[i + c];
+          if (prm.scannerBlackCorrection) v = (v - prm.scannerBlackLevel) / (1.f - prm.scannerBlackLevel + 1e-6f);
+          if (prm.scannerWhiteCorrection) v = v / (prm.scannerWhiteLevel + 1e-6f);
+          img.px[i + c] = std::clamp(v, 0.f, 1.f);
+        }
+      }
+    });
   }
-
-  // Gamut convert + CCTF + dither, write bytes
+  progress(0.90f);
   const auto tEnc0 = std::chrono::steady_clock::now();
   Mat3 toGamut = (prm.gamut == 1) ? proPhotoToP3() : proPhotoToSrgb();
   const int ow = img.w;

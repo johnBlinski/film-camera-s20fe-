@@ -87,6 +87,14 @@ class DevelopWorker(context: Context, params: WorkerParameters) : CoroutineWorke
         val printGammaB = inputData.getFloat(KEY_PRINT_GAMMA_B, 1f)
         val lensBlurUm = inputData.getFloat(KEY_LENS_BLUR, 0f)
         val scannerBlurUm = inputData.getFloat(KEY_SCANNER_BLUR, 6f)
+        val scannerWhiteCorrection = inputData.getBoolean(KEY_SCANNER_WHITE_CORR, false)
+        val scannerBlackCorrection = inputData.getBoolean(KEY_SCANNER_BLACK_CORR, false)
+        val scannerWhiteLevel = inputData.getFloat(KEY_SCANNER_WHITE_LEVEL, 0.98f)
+        val scannerBlackLevel = inputData.getFloat(KEY_SCANNER_BLACK_LEVEL, 0.01f)
+        val densityCurveGamma = inputData.getFloat(KEY_DENSITY_CURVE_GAMMA, 1f)
+        val glarePercent = inputData.getFloat(KEY_GLARE_PERCENT, 0.03f)
+        val glareRoughness = inputData.getFloat(KEY_GLARE_ROUGHNESS, 0.7f)
+        val glareBlur = inputData.getFloat(KEY_GLARE_BLUR, 0.5f)
         val viewGlare = inputData.getFloat(KEY_VIEW_GLARE, DEFAULT_VIEW_GLARE)
         val preflashExposure = inputData.getFloat(KEY_PREFLASH, 0f)
         val preflashM = inputData.getFloat(KEY_PREFLASH_M, 0f)
@@ -235,6 +243,14 @@ class DevelopWorker(context: Context, params: WorkerParameters) : CoroutineWorke
                                     printGammaB = printGammaB,
                                     lensBlurUm = lensBlurUm,
                                     scannerBlurUm = scannerBlurUm,
+                                    scannerWhiteCorrection = scannerWhiteCorrection,
+                                    scannerBlackCorrection = scannerBlackCorrection,
+                                    scannerWhiteLevel = scannerWhiteLevel,
+                                    scannerBlackLevel = scannerBlackLevel,
+                                    densityCurveGamma = densityCurveGamma,
+                                    glarePercent = glarePercent,
+                                    glareRoughness = glareRoughness,
+                                    glareBlur = glareBlur,
                                     viewGlare = viewGlare,
                                     preflashExposure = preflashExposure,
                                     preflashM = preflashM,
@@ -404,6 +420,14 @@ class DevelopWorker(context: Context, params: WorkerParameters) : CoroutineWorke
         const val KEY_PRINT_GAMMA_B = "print_gamma_b"
         const val KEY_LENS_BLUR = "lens_blur_um"
         const val KEY_SCANNER_BLUR = "scanner_blur_um"
+    const val KEY_SCANNER_WHITE_CORR = "scannerWhiteCorrection"
+    const val KEY_SCANNER_BLACK_CORR = "scannerBlackCorrection"
+    const val KEY_SCANNER_WHITE_LEVEL = "scannerWhiteLevel"
+    const val KEY_SCANNER_BLACK_LEVEL = "scannerBlackLevel"
+    const val KEY_DENSITY_CURVE_GAMMA = "densityCurveGamma"
+    const val KEY_GLARE_PERCENT = "glarePercent"
+    const val KEY_GLARE_ROUGHNESS = "glareRoughness"
+    const val KEY_GLARE_BLUR = "glareBlur"
         const val KEY_VIEW_GLARE = "view_glare"
         const val KEY_PREFLASH = "preflash_exposure"
         const val KEY_PREFLASH_M = "preflash_m"
@@ -447,7 +471,7 @@ class DevelopWorker(context: Context, params: WorkerParameters) : CoroutineWorke
                 ?.removePrefix("frame:")
                 ?.toIntOrNull()
 
-        fun enqueue(context: Context, dng: File, film: Film, frame: Int, gamut: Int, keepDng: Boolean, queueCount: Int = 1, appliedBiasEv: Float = Exposure.AE_BIAS_EV, exportDng: Boolean = false, filmEv: Float = 0f, rotationCw: Int = -1, isRedevelop: Boolean = false, sceneEv: Float = 0f, halationScale: Float = -1f, grainScale: Float = -1f, bloomScale: Float = -1f, caScale: Float = 0f, printExposureCompensationEv: Float = 0f, autoPrintExposure: Boolean = true, scatterScale: Float = -1f, halationSize: Float = 1f, boostScale: Float = 1f, grainSize: Float = -1f, dirAmount: Float = 1f, dirSpread: Float = 1f, unsharpScale: Float = 1f, bwCorrection: Boolean = true, printGamma: Float = -1f, printGammaR: Float = -1f, printGammaG: Float = -1f, printGammaB: Float = -1f, lensBlurUm: Float = 0f, scannerBlurUm: Float = -1f, viewGlare: Float = -1f, preflashExposure: Float = 0f, preflashM: Float = 0f, preflashY: Float = 0f, filtrationM: Float = 0f, filtrationY: Float = 0f, diffusionStrength: Float = 0f, diffusionFamily: Int = 0, diffusionSize: Float = 1f, diffusionWarmth: Float = 0f, starFilterType: Int = DEFAULT_STAR_FILTER_TYPE, paperProfileId: String = "", targetUri: String? = null, engineMode: Int = 0, drMode: Int = 0, drGainEv: Float = 0f, wbShiftR: Float = 1f, wbShiftB: Float = 1f, claritySteps: Float = 0f) {
+        fun enqueue(context: Context, dng: File, film: Film, frame: Int, gamut: Int, keepDng: Boolean, queueCount: Int = 1, appliedBiasEv: Float = Exposure.AE_BIAS_EV, exportDng: Boolean = false, filmEv: Float = 0f, rotationCw: Int = -1, isRedevelop: Boolean = false, sceneEv: Float = 0f, halationScale: Float = -1f, grainScale: Float = -1f, bloomScale: Float = -1f, caScale: Float = 0f, printExposureCompensationEv: Float = 0f, autoPrintExposure: Boolean = true, scatterScale: Float = -1f, halationSize: Float = 1f, boostScale: Float = 1f, grainSize: Float = -1f, dirAmount: Float = 1f, dirSpread: Float = 1f, unsharpScale: Float = 1f, bwCorrection: Boolean = true, printGamma: Float = -1f, printGammaR: Float = -1f, printGammaG: Float = -1f, printGammaB: Float = -1f, lensBlurUm: Float = 0f, scannerBlurUm: Float = -1f, scannerWhiteCorrection: Boolean = false, scannerBlackCorrection: Boolean = false, scannerWhiteLevel: Float = 0.98f, scannerBlackLevel: Float = 0.01f, densityCurveGamma: Float = 1f, glarePercent: Float = 0.03f, glareRoughness: Float = 0.7f, glareBlur: Float = 0.5f, viewGlare: Float = -1f, preflashExposure: Float = 0f, preflashM: Float = 0f, preflashY: Float = 0f, filtrationM: Float = 0f, filtrationY: Float = 0f, diffusionStrength: Float = 0f, diffusionFamily: Int = 0, diffusionSize: Float = 1f, diffusionWarmth: Float = 0f, starFilterType: Int = DEFAULT_STAR_FILTER_TYPE, paperProfileId: String = "", targetUri: String? = null, engineMode: Int = 0, drMode: Int = 0, drGainEv: Float = 0f, wbShiftR: Float = 1f, wbShiftB: Float = 1f, claritySteps: Float = 0f) {
             // Per-film halation default; sentinel -1 = film default, resolved
             // mode-aware (post-beta.83 local): Physics uses
             // film.halationScaleDefault (Gold 200 = 3.0, owner autoshot
@@ -516,6 +540,14 @@ class DevelopWorker(context: Context, params: WorkerParameters) : CoroutineWorke
                 KEY_PRINT_GAMMA_B to printGammaBEff,
                 KEY_LENS_BLUR to lensBlurUm,
                 KEY_SCANNER_BLUR to scannerBlurEff,
+                KEY_SCANNER_WHITE_CORR to scannerWhiteCorrection,
+                KEY_SCANNER_BLACK_CORR to scannerBlackCorrection,
+                KEY_SCANNER_WHITE_LEVEL to scannerWhiteLevel,
+                KEY_SCANNER_BLACK_LEVEL to scannerBlackLevel,
+                KEY_DENSITY_CURVE_GAMMA to densityCurveGamma,
+                KEY_GLARE_PERCENT to glarePercent,
+                KEY_GLARE_ROUGHNESS to glareRoughness,
+                KEY_GLARE_BLUR to glareBlur,
                 KEY_ENGINE_MODE to engineMode.coerceIn(0, com.filmcamera.engine.EngineMode.entries.lastIndex),
                 KEY_DR_MODE to drMode,
                 KEY_DR_GAIN to drGainEv,
