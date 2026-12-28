@@ -93,6 +93,7 @@ import com.filmcamera.engine.DEFAULT_VIEW_GLARE
 import com.filmcamera.domain.DigitalSimDefaults
 import com.filmcamera.domain.SpektraDevelop
 import com.filmcamera.engine.EngineMode
+import com.filmcamera.engine.displayLabel
 import com.filmcamera.engine.NativeFilmEngine
 import com.filmcamera.engine.STAR_FILTER_OFF
 import com.filmcamera.engine.OutputGamut
@@ -981,11 +982,10 @@ private fun RedevelopSheet(
     var grainScale by remember {
         mutableStateOf(saved?.grainScale ?: when (effectiveMode) {
             EngineMode.DIGITAL_SIM -> simDefsInit.grainScale
-            EngineMode.SCANNER -> (selected.grainScaleDefault * 2.0f).coerceAtMost(3f)
             else -> selected.grainScaleDefault
         })
     }
-    var bloomScale by remember { mutableStateOf(saved?.bloomScale ?: if (effectiveMode == EngineMode.SCANNER) 0.8f else 0f) }
+    var bloomScale by remember { mutableStateOf(saved?.bloomScale ?: 0f) }
     var caScale by remember { mutableStateOf(saved?.caScale ?: 0f) }
     // Wave 1-3 controls (defaults = stock behaviour):
     var printExpEv by remember { mutableStateOf(saved?.printExposureCompensationEv ?: 0f) }
@@ -996,7 +996,6 @@ private fun RedevelopSheet(
     var grainSize by remember {
         mutableStateOf(saved?.grainSize ?: when (effectiveMode) {
             EngineMode.DIGITAL_SIM -> simDefsInit.grainSize
-            EngineMode.SCANNER -> (selected.grainSizeDefault * 2.8f).coerceAtMost(3f)
             else -> selected.grainSizeDefault
         })
     }
@@ -1052,21 +1051,6 @@ private fun RedevelopSheet(
                 viewGlare = 0f
                 bloomScale = 0f
                 autoPrint = false
-            } else if (effectiveMode == EngineMode.SCANNER) {
-                // Mode C scanner defaults (test-newscan): physics halation/grain
-                // bases with scanner grain/blur/bloom boosts (mirror worker sentinels).
-                halationScale = selected.halationScaleDefault
-                grainScale = (selected.grainScaleDefault * 2.0f).coerceAtMost(3f)
-                grainSize = (selected.grainSizeDefault * 2.8f).coerceAtMost(3f)
-                scatterScale = selected.scatterScaleDefault
-                printGamma = selected.printGammaDefault
-                printGammaR = selected.printGammaRDefault
-                printGammaG = selected.printGammaGDefault
-                printGammaB = selected.printGammaBDefault
-                scannerBlurUm = 6f
-                bloomScale = 0.8f
-                viewGlare = DEFAULT_VIEW_GLARE
-                autoPrint = true
             } else {
                 halationScale = selected.halationScaleDefault
                 grainScale = selected.grainScaleDefault
@@ -1076,10 +1060,6 @@ private fun RedevelopSheet(
                 printGammaR = selected.printGammaRDefault
                 printGammaG = selected.printGammaGDefault
                 printGammaB = selected.printGammaBDefault
-                // Mode-differentiated resets (post-beta.87 audit fix #1):
-                // without these, switching Scanner->Spektra kept bloom 0.8.
-                // Conservative default restored after beta.90: size-3 grain
-                // at 0um produced severe chroma speckle on all five test DNGs.
                 scannerBlurUm = 6f
                 viewGlare = DEFAULT_VIEW_GLARE
                 bloomScale = 0f
@@ -1359,7 +1339,7 @@ private fun RedevelopSheet(
                 } else {
                     if (modeMismatch) {
                         Text(
-                            "Originally developed in ${when (savedMode) { EngineMode.DIGITAL_SIM -> "Digital"; EngineMode.SCANNER -> "Spektra Beta"; else -> "Spektra" }} — engine-specific sliders reset",
+                            "Originally developed in ${if (savedMode == EngineMode.DIGITAL_SIM) "Digital" else "Spektra"} — engine-specific sliders reset",
                             color = Muted55, style = FilmTokens.CaptionStyle,
                             modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp), maxLines = 2,
                         )
@@ -1367,27 +1347,18 @@ private fun RedevelopSheet(
                     // beta.83: cross-mode re-develop toggle (same DNG, either engine)
                     Box(modifier = Modifier.padding(horizontal = 20.dp)) {
                         IosSegmented(
-                            options = listOf("Spektra", "Digital", "Spektra Beta"),
-                            selected = when (effectiveMode) {
-                                EngineMode.DIGITAL_SIM -> 1
-                                EngineMode.SCANNER -> 2
-                                else -> 0
-                            },
+                            options = EngineMode.entries.map { it.displayLabel() },
+                            selected = if (effectiveMode == EngineMode.DIGITAL_SIM) 1 else 0,
                             accent = accent,
                             reduceMotion = reduceMotion,
                             description = "Engine mode",
                         ) { idx ->
-                            val target = when (idx) {
-                                1 -> EngineMode.DIGITAL_SIM
-                                2 -> EngineMode.SCANNER
-                                else -> EngineMode.SPEKTRAFILM
-                            }
+                            val target = if (idx == 1) EngineMode.DIGITAL_SIM else EngineMode.SPEKTRAFILM
                             if (target != effectiveMode) {
                                 effectiveMode = target
-                                // Scanner shares the Physics film list/packs: same stock.
                                 if (target == EngineMode.DIGITAL_SIM) {
                                     selected = selected.counterpartForMode(true)
-                                } else if (target == EngineMode.SPEKTRAFILM && selected.simOnly) {
+                                } else if (selected.simOnly) {
                                     selected = selected.counterpartForMode(false)
                                 }
                                 paperIndex = 0
@@ -1397,7 +1368,6 @@ private fun RedevelopSheet(
                     Text(
                         when (effectiveMode) {
                             EngineMode.DIGITAL_SIM -> "Digital film recipes: measured color LUT cores on a neutral digital base — no virtual negative."
-                            EngineMode.SCANNER -> "Experimental scanner look: same physical negative and print as Spektra, finished like a film-scanner output — lifted flare shadows, coarser grain, bloom."
                             else -> "Physical film simulation: RAW exposes a virtual negative (measured film curves), then prints and scans — grain and halation formed in the negative."
                         },
                         color = Muted55, style = FilmTokens.CaptionStyle,
@@ -1771,7 +1741,7 @@ private fun RedevelopSheet(
                             }
                         }
                         Spacer(Modifier.height(10.dp))
-                        }  // legacy Film/Print/Optics cards (Digital/Scanner modes)
+                        }  // legacy Film/Print/Optics cards (Digital mode)
 
                         Spacer(Modifier.height(8.dp))
                     }

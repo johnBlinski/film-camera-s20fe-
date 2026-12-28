@@ -194,7 +194,7 @@ object MediaSaver {
         // True when rgbFile is already a final JPEG (native libjpeg-turbo
         // encode, beta.51 C4b): stage-copy it instead of FCIMG1+Skia.
         preEncoded: Boolean = false,
-        // Engine mode label (Spektra/Digital/Spektra Beta) appended as EXIF
+        // Engine mode label (Spektra/Digital) appended as EXIF
         // description segment 4 for the Roll badge; null = omit (legacy).
         modeLabel: String? = null,
         // Output gamut of the native JPEG (0 = sRGB, 1 = Display P3). When a

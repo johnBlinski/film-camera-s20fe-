@@ -47,6 +47,8 @@ import androidx.compose.ui.unit.sp
 import com.filmcamera.R
 import com.filmcamera.data.Prefs
 import com.filmcamera.domain.GridType
+import com.filmcamera.engine.EngineMode
+import com.filmcamera.engine.displayLabel
 import com.filmcamera.ui.IosSegmented
 import com.filmcamera.ui.IosToggle
 import com.filmcamera.ui.IosTopBar
@@ -109,13 +111,13 @@ fun SettingsScreen(onBack: () -> Unit, onGridChanged: (GridType) -> Unit = {}) {
             IosGroup(stringResource(R.string.output_section), displayFont) {
                 IosRow(label = "Engine", last = false) {
                     IosSegmented(
-                        options = listOf("Spektra", "Digital", "Spektra Beta"),
+                        options = EngineMode.entries.map { it.displayLabel() },
                         selected = engineMode.ordinal,
                         accent = accent,
                         reduceMotion = reduceMotion,
                         description = "Engine",
                     ) { index ->
-                        engineMode = com.filmcamera.engine.EngineMode.entries[index.coerceIn(0, com.filmcamera.engine.EngineMode.entries.lastIndex)]
+                        engineMode = EngineMode.entries[index.coerceIn(0, EngineMode.entries.lastIndex)]
                         Prefs.engineMode = engineMode
                         tick()
                     }

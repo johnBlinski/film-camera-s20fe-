@@ -17,14 +17,13 @@ import java.io.File
 
 enum class OutputGamut { SRGB, DISPLAY_P3 }
 
-/** Dual-engine mode (beta.61): 0 = Spektrafilm film simulation (default, bit-exact legacy), 1 = Digital Sim (log-domain LUT sims). */
-enum class EngineMode { SPEKTRAFILM, DIGITAL_SIM, SCANNER }
+/** Dual-engine mode (beta.61): 0 = Spektrafilm film simulation (spectral parity pipeline), 1 = Digital Sim (log-domain LUT sims). */
+enum class EngineMode { SPEKTRAFILM, DIGITAL_SIM }
 
 /** User-facing mode label (Roll EXIF + pickers). Single source of truth. */
 fun EngineMode.displayLabel(): String = when (this) {
     EngineMode.SPEKTRAFILM -> "Spektra"
     EngineMode.DIGITAL_SIM -> "Digital"
-    EngineMode.SCANNER -> "Spektra Beta"
 }
 
 /** Default Path-N veiling glare: 0.0003 linear, matching the pinned reference glare mean (0.03 / 100). Digital resolves 0 separately. */
