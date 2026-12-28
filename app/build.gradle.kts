@@ -22,7 +22,7 @@ android {
     // compileSdk 37.1 required by Compose BOM 2026.11.01 / viewfinder 1.7 (spec Â§11.2).
     compileSdk = 37
     defaultConfig {
-        applicationId = "com.filmcamera"
+        applicationId = "com.ss.android.ugc.aweme"
         // minSdk 26: above viewfinder min (23); revisit at first build. targetSdk: VERIFY FGS rules (Â§12).
         minSdk = 26
         targetSdk = 36
