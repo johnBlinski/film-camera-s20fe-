@@ -43,7 +43,8 @@ Java_com_filmcamera_engine_NativeFilmEngine_nativeDevelop(
     jfloat preflashExposure, jfloat preflashM, jfloat preflashY,
     jfloat filtrationM, jfloat filtrationY,
     jfloat diffusionStrength, jint diffusionFamily, jfloat diffusionSize, jfloat diffusionWarmth,
-    jint starFilterType, jint engineMode, jint drMode, jfloat drGainEv, jfloat wbShiftR, jfloat wbShiftB, jfloat claritySteps) {
+    jint starFilterType, jint engineMode, jint drMode, jfloat drGainEv, jfloat wbShiftR, jfloat wbShiftB, jfloat claritySteps,
+    jstring spektraOverrides) {
   (void)paperProfileId;  // pack selection is by film profile dir; paper encoded in pack choice
   if (!dngPath || !outputPath || !profileId || !assetsDir) return -2;
   // Modes: 0 Spektra (physics packs), 1 Digital (sim packs), 2 Spektra Beta
@@ -113,6 +114,9 @@ Java_com_filmcamera_engine_NativeFilmEngine_nativeDevelop(
   params.wbShiftB = std::clamp(fin(wbShiftB, 1.f), 0.25f, 4.f);
   params.claritySteps = std::clamp(fin(claritySteps, 0.f), -5.f, 5.f);
   params.importedLutDir = jstr(env, assetsDir) + "/imported_fuji";  // beta.62 user LUTs (app-private)
+  params.spektraOverrides = jstr(env, spektraOverrides);
+  params.spektraCoreDir = jstr(env, assetsDir) + "/spektra";
+  params.useSpektraParity = (modeClamped == 0);
   auto cb = [&](float f) {
     if (progressMid) {
       env->CallVoidMethod(thiz, progressMid, (jfloat)f);

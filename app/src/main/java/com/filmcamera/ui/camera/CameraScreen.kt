@@ -1199,6 +1199,7 @@ private fun FilmInfoContent(film: Film, digitalSim: Boolean = false) {
         Film.CLASSIC_CHROME -> R.string.film_chrome_desc to R.string.film_chrome_best
         Film.EKTAR_100 -> R.string.film_ektar_desc to R.string.film_ektar_best
         Film.PORTRA_800 -> R.string.film_portra800_desc to R.string.film_portra800_best
+        Film.PORTRA_800_PUSH1, Film.PORTRA_800_PUSH2 -> R.string.film_portra800_desc to R.string.film_portra800_best
         Film.PRO_400H -> R.string.film_pro400h_desc to R.string.film_pro400h_best
         Film.VELVIA_100 -> R.string.film_velvia_desc to R.string.film_velvia_best
         Film.KODACHROME_64 -> R.string.film_kodachrome_desc to R.string.film_kodachrome_best
@@ -1225,7 +1226,7 @@ private fun FilmInfoContent(film: Film, digitalSim: Boolean = false) {
                 when { s0 < 0.03 -> 1; s0 < 0.065 -> 2; else -> 3 }
             }
         }.getOrDefault(when (film) {
-            Film.PORTRA_400, Film.EKTAR_100, Film.PORTRA_800, Film.PRO_400H,
+            Film.PORTRA_400, Film.EKTAR_100, Film.PORTRA_800, Film.PORTRA_800_PUSH1, Film.PORTRA_800_PUSH2, Film.PRO_400H,
             Film.PORTRA_160, Film.VISION3_50D, Film.VISION3_250D, Film.VISION3_200T -> 1
             Film.GOLD_200, Film.FUJI_C200, Film.XTRA_400, Film.ULTRAMAX_400 -> 3
             Film.CLASSIC_CHROME, Film.VELVIA_100, Film.KODACHROME_64,

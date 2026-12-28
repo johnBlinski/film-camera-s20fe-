@@ -41,10 +41,18 @@ fun main() {
     check("frame direct", approx(direct.height, 1350f) && approx(direct.width, 900f), "$direct")
     check("bottom area constant", FrameFit.BOTTOM_AREA_DP == FrameFit.CAROUSEL_DP + FrameFit.SHUTTER_ROW_DP + FrameFit.PADDING_DP)
 
-    // --- §9 stocks: 18, paths, papers, verified profile ids ---
-    check("savage film lineup", Film.visibleFilms(false).size == 10 && Film.entries.count { it.simOnly } == 12, "${Film.entries}")
+    // --- §9 stocks: all 20 pinned-reference films + 4 Digital-only recipes ---
+    check("full Spektrafilm lineup", Film.visibleFilms(false).size == 20 && Film.entries.count { it.simOnly } == 4, "${Film.entries}")
     check("ektar profile id", Film.EKTAR_100.profileId == "kodak_ektar_100" && Film.EKTAR_100.paperProfileId == "kodak_portra_endura")
     check("portra800 profile id", Film.PORTRA_800.profileId == "kodak_portra_800" && Film.PORTRA_800.iso == 800)
+    check("portra800 push profiles", Film.PORTRA_800_PUSH1.profileId == "kodak_portra_800_push1" &&
+        Film.PORTRA_800_PUSH2.profileId == "kodak_portra_800_push2" &&
+        Film.PORTRA_800_PUSH1.paperProfileId == "kodak_portra_endura" &&
+        Film.PORTRA_800_PUSH2.paperProfileId == "kodak_portra_endura")
+    check("gold reference paper + defaults", Film.GOLD_200.paperProfileId == "kodak_portra_endura" &&
+        Film.GOLD_200.altPaperProfileId == "kodak_endura_premier" &&
+        Film.GOLD_200.halationScaleDefault == 1.0f && Film.GOLD_200.grainScaleDefault == 1.0f &&
+        Film.GOLD_200.scatterScaleDefault == 1.0f)
     check("pro400h profile id", Film.PRO_400H.profileId == "fujifilm_pro_400h" && Film.PRO_400H.paperProfileId == "fujifilm_crystal_archive_typeii")
     check("velvia is positive, no paper", Film.VELVIA_100.path == FilmPath.POSITIVE_SCAN && Film.VELVIA_100.paperProfileId == null)
     check("kodachrome is positive, no paper", Film.KODACHROME_64.path == FilmPath.POSITIVE_SCAN && Film.KODACHROME_64.iso == 64)
@@ -74,6 +82,11 @@ fun main() {
     check("film iso sane", Film.entries.all { it.iso in 1..12800 })
     check("positives have no paper", Film.entries.filter { it.path == FilmPath.POSITIVE_SCAN }.all { it.paperProfileId == null })
     check("negatives all have papers", Film.entries.filter { it.path == FilmPath.NEGATIVE_PRINT && !it.simOnly }.all { !it.paperProfileId.isNullOrBlank() })
+    check("physics defaults follow reference multipliers", Film.entries.filter { !it.simOnly }.all {
+        it.halationScaleDefault == 1.0f && it.grainScaleDefault == 1.0f && it.grainSizeDefault == 1.0f &&
+            it.scatterScaleDefault == 1.0f && it.printGammaDefault == 1.0f &&
+            it.printGammaRDefault == 1.0f && it.printGammaGDefault == 1.0f && it.printGammaBDefault == 1.0f
+    })
 
     // --- §6.3/§7.9 exposure ---
     check("ae bias -0.3", Exposure.AE_BIAS_EV == -0.3f)
@@ -183,6 +196,23 @@ fun main() {
     check("DigitalSimDefaults covers all films in range", Film.entries.all { f ->
         val d = com.filmcamera.domain.DigitalSimDefaults.forFilm(f)
         d.grainScale in 0f..1.0f && d.grainSize in 0.8f..1.2f  // beta.82 T5: 0 allowed (bastibe defaults off)
+    })
+    // --- Spektrafilm parity defaults/overrides (pure helpers) ---
+    check("SpektraDevelop kv parse + diff round-trip", run {
+        val defaults = com.filmcamera.domain.SpektraDevelop.parseKv("# comment\nfilm_render.grain.blur=0.65\nscanner.lens_blur=0.0\nenlarger.illuminant=TH-KG3\n")
+        val merged = com.filmcamera.domain.SpektraDevelop.merge(defaults, "film_render.grain.blur=0.8")
+        val diff = com.filmcamera.domain.SpektraDevelop.formatOverrides(merged, defaults)
+        defaults["scanner.lens_blur"] == "0.0" && merged["film_render.grain.blur"] == "0.8" &&
+            diff == "film_render.grain.blur=0.8" &&
+            com.filmcamera.domain.SpektraDevelop.merge(defaults, diff) == merged
+    })
+    check("SpektraDevelop components + number format", run {
+        com.filmcamera.domain.SpektraDevelop.splitComponents("0.7,0.7") == listOf("0.7", "0.7") &&
+            com.filmcamera.domain.SpektraDevelop.joinComponents(listOf("1", "2")) == "1,2" &&
+            com.filmcamera.domain.SpektraDevelop.formatNumber(2.0) == "2" &&
+            com.filmcamera.domain.SpektraDevelop.parseDouble("bad", 1.5) == 1.5 &&
+            com.filmcamera.domain.SpektraDevelop.isBoolTrue("1") &&
+            !com.filmcamera.domain.SpektraDevelop.isBoolTrue("0")
     })
     // Metering ladder (beta.35, unchanged in beta.61 v3)
     check("metering ladder 0120 neg", approx(Exposure.meteringBiasEv(0.2253f, 0.2118f, Exposure.RAW_METER_TARGET_NEG), 1.97f, 0.02f))

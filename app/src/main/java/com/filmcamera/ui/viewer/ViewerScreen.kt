@@ -47,6 +47,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -90,6 +91,7 @@ import com.filmcamera.domain.FilmPath
 import com.filmcamera.engine.DEFAULT_STAR_FILTER_TYPE
 import com.filmcamera.engine.DEFAULT_VIEW_GLARE
 import com.filmcamera.domain.DigitalSimDefaults
+import com.filmcamera.domain.SpektraDevelop
 import com.filmcamera.engine.EngineMode
 import com.filmcamera.engine.NativeFilmEngine
 import com.filmcamera.engine.STAR_FILTER_OFF
@@ -905,6 +907,8 @@ data class RedevelopTweaks(
     val paperProfileId: String = "",
     /** Dual-engine mode (beta.61): sheet effective mode at develop time. */
     val engineMode: EngineMode = EngineMode.SPEKTRAFILM,
+    /** Spektrafilm parity overrides (diff vs reference defaults; Mode A only). */
+    val spektraOverrides: String = "",
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -949,6 +953,12 @@ private fun RedevelopSheet(
     // Single-open accordion: one card expanded at a time keeps the sheet calm and
     // focused on the controls being edited (Exposure opens first as the quick action).
     var openSection by remember { mutableStateOf<String?>("exposure") }
+    // Spektrafilm parity state (Mode A): full path->value map initialized from
+    // the selected pack's reference defaults.kv (+ saved overrides / legacy
+    // translation). Diff vs defaults is what gets sent to the native engine.
+    val spektraValues = remember { mutableStateMapOf<String, String>() }
+    var spektraDefaults by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    val spektraSpecs = remember(context) { loadSpektraManifestSpecs(context) }
     // Extra develop EV on top of the automatic baseline (0 = unchanged). Lets a dark
     // shot be rescued at re-develop time instead of being thrown away.
     var ev by remember { mutableStateOf(saved?.ev ?: 0f) }
@@ -1073,6 +1083,38 @@ private fun RedevelopSheet(
                 ?.takeIf { it >= 0 } ?: 0
         )
     }
+    // Load reference defaults for the selected film+paper pack and initialize
+    // the parity values (saved overrides when the photo matches, legacy-sheet
+    // translation for pre-parity saved states, otherwise pure defaults).
+    // Switching film/paper resets to that pack's reference defaults, mirroring
+    // the reference GUI's apply_profile_defaults.
+    LaunchedEffect(selected.profileId, paperIndex, effectiveMode) {
+        if (effectiveMode == EngineMode.SPEKTRAFILM) {
+            val paperPid = selected.paperOptions().getOrNull(paperIndex)
+                ?: selected.paperProfileId ?: ""
+            val packId = if (paperPid.isBlank() || paperPid == selected.paperProfileId) selected.profileId
+                else "${selected.profileId}__$paperPid"
+            val defs = runCatching {
+                context.assets.open("packs/$packId/defaults.kv").bufferedReader().use { it.readText() }
+            }.map { SpektraDevelop.parseKv(it) }.getOrDefault(emptyMap())
+            spektraDefaults = defs
+            val base = LinkedHashMap(defs)
+            val sameSaved = saved != null && saved.filmProfileId == selected.profileId &&
+                (saved.paperProfileId.isBlank() || saved.paperProfileId == paperPid)
+            if (sameSaved && saved!!.spektraOverrides.isNotBlank()) {
+                base.putAll(SpektraDevelop.parseKv(saved.spektraOverrides))
+            } else if (sameSaved) {
+                applyLegacySavedToSpektra(base, saved!!)
+            }
+            if (base.isNotEmpty() && !(sameSaved && saved!!.spektraOverrides.isNotBlank())) {
+                // Keep the quick gamut segmented (Prefs/saved) in sync when no
+                // explicit parity output-space override was restored.
+                base["io.output_color_space"] = if (gamutIndex == 1) "Display P3" else "sRGB"
+            }
+            spektraValues.clear()
+            spektraValues.putAll(base)
+        }
+    }
     val evAnnounced = when {
         ev > 0.01f -> "Exposure compensation, plus ${"%.1f".format(ev)}"
         ev < -0.01f -> "Exposure compensation, minus ${"%.1f".format(-ev)}"
@@ -1081,6 +1123,8 @@ private fun RedevelopSheet(
     val evReset: () -> Unit = {
         if (ev != 0f) {
             ev = 0f
+            spektraValues["camera.exposure_compensation_ev"] =
+                spektraDefaults["camera.exposure_compensation_ev"] ?: "0"
             if (Prefs.haptics) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         }
     }
@@ -1310,7 +1354,11 @@ private fun RedevelopSheet(
                             }
                             RedevelopEvSlider(
                                 value = ev,
-                                onValue = { ev = it },
+                                onValue = {
+                                    ev = it
+                                    spektraValues["camera.exposure_compensation_ev"] =
+                                        SpektraDevelop.formatNumber(it.toDouble())
+                                },
                                 accent = accent,
                                 hapticsOn = Prefs.haptics,
                                 description = evAnnounced,
@@ -1346,7 +1394,11 @@ private fun RedevelopSheet(
                                 accent = accent,
                                 reduceMotion = reduceMotion,
                                 description = "Colour space",
-                            ) { gamutIndex = it.coerceIn(0, 1) }
+                            ) {
+                                gamutIndex = it.coerceIn(0, 1)
+                                spektraValues["io.output_color_space"] =
+                                    if (gamutIndex == 1) "Display P3" else "sRGB"
+                            }
                             if (effectiveMode == EngineMode.DIGITAL_SIM) {
                                 Spacer(Modifier.height(14.dp))
                                 Text("Dynamic range", style = FilmTokens.BodyStyle, color = Color.White, maxLines = 1, softWrap = false)
@@ -1372,6 +1424,90 @@ private fun RedevelopSheet(
                         }
                         Spacer(Modifier.height(10.dp))
 
+                        if (effectiveMode == EngineMode.SPEKTRAFILM) {
+                            // ---- Spektrafilm parity sections (manifest-driven) ----
+                            val paperPidNow = selected.paperOptions().getOrNull(paperIndex)
+                                ?: selected.paperProfileId ?: ""
+                            if (selected.path == FilmPath.NEGATIVE_PRINT && selected.paperOptions().size > 1) {
+                                RedevelopCard(
+                                    title = "Print paper",
+                                    summary = Film.paperLabel(paperPidNow),
+                                    expanded = openSection == "spk-paper",
+                                    hasChanges = paperIndex != 0,
+                                    accent = accent, reduceMotion = reduceMotion,
+                                    onToggle = { openSection = if (openSection == "spk-paper") null else "spk-paper" },
+                                ) {
+                                    IosSegmented(
+                                        options = selected.paperOptions().map { Film.paperLabel(it) },
+                                        selected = paperIndex.coerceIn(0, selected.paperOptions().size - 1),
+                                        accent = accent,
+                                        reduceMotion = reduceMotion,
+                                        description = "Print paper",
+                                    ) { paperIndex = it }
+                                }
+                                Spacer(Modifier.height(10.dp))
+                            }
+                            if (spektraSpecs.isEmpty()) {
+                                Text(
+                                    "Spektrafilm settings manifest unavailable in this build — reference defaults will be used.",
+                                    color = Muted55, style = FilmTokens.CaptionStyle, maxLines = 2,
+                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
+                                )
+                            } else {
+                                val scanFilmNow = SpektraDevelop.isBoolTrue(spektraValues["io.scan_film"] ?: "0")
+                                val visibleSpecs = spektraSpecs.filter { spec ->
+                                    spec.path !in setOf(
+                                        "selection.film_stock", "selection.print_paper",
+                                        "io.input_color_space", "io.input_cctf_decoding",
+                                        "workflow.auto_preview",
+                                    ) && (!spec.negativeOnly || selected.path == FilmPath.NEGATIVE_PRINT || scanFilmNow)
+                                }
+                                val sectionOrder = listOf("camera", "film", "print", "scan", "spectral", "output", "advanced")
+                                val sectionTitles = mapOf(
+                                    "camera" to "Camera", "film" to "Film", "print" to "Print",
+                                    "scan" to "Scan", "spectral" to "Spectral", "output" to "Output",
+                                    "advanced" to "Advanced",
+                                )
+                                for (section in sectionOrder) {
+                                    val sectionSpecs = visibleSpecs.filter { it.section == section }
+                                    if (sectionSpecs.isEmpty()) continue
+                                    val changedCount = sectionSpecs.count { spec ->
+                                        (spektraValues[spec.path] ?: spektraDefaults[spec.path]) != spektraDefaults[spec.path]
+                                    }
+                                    val key = "spk-$section"
+                                    RedevelopCard(
+                                        title = sectionTitles[section] ?: section,
+                                        summary = if (changedCount == 0) "Reference defaults" else "$changedCount changed",
+                                        expanded = openSection == key,
+                                        hasChanges = changedCount > 0,
+                                        accent = accent, reduceMotion = reduceMotion,
+                                        onToggle = { openSection = if (openSection == key) null else key },
+                                    ) {
+                                        val groups = LinkedHashMap<String, MutableList<SpektraSpecUi>>()
+                                        for (spec in sectionSpecs) groups.getOrPut(spec.group) { mutableListOf() }.add(spec)
+                                        for ((groupName, groupSpecs) in groups) {
+                                            SpektraGroup(
+                                                groupName = groupName,
+                                                specs = groupSpecs,
+                                                values = spektraValues,
+                                                defaults = spektraDefaults,
+                                                accent = accent,
+                                                onChange = { path, value ->
+                                                    spektraValues[path] = value
+                                                    if (path == "camera.exposure_compensation_ev") {
+                                                        ev = value.toDoubleOrNull()?.toFloat() ?: ev
+                                                    }
+                                                    if (path == "io.output_color_space") {
+                                                        gamutIndex = if (value == "Display P3") 1 else 0
+                                                    }
+                                                },
+                                            )
+                                        }
+                                    }
+                                    Spacer(Modifier.height(10.dp))
+                                }
+                            }
+                        } else {
                         // ---- Film ----
                         RedevelopCard(
                             title = "Film",
@@ -1506,6 +1642,7 @@ private fun RedevelopSheet(
                             }
                         }
                         Spacer(Modifier.height(10.dp))
+                        }  // legacy Film/Print/Optics cards (Digital/Scanner modes)
 
                         Spacer(Modifier.height(8.dp))
                     }
@@ -1523,6 +1660,9 @@ private fun RedevelopSheet(
                                 .clickable {
                                     CrashReporter.diag(ctx, "sheet: Develop tap")
                                     val paperPid = selected.paperOptions().getOrNull(paperIndex) ?: selected.paperProfileId ?: ""
+                                    val spektraOv = if (effectiveMode == EngineMode.SPEKTRAFILM) {
+                                        SpektraDevelop.formatOverrides(spektraValues, spektraDefaults)
+                                    } else ""
                                     // Remember every slider/value for this photo so if the
                                     // output is off, re-opening the sheet shows what was used.
                                     Prefs.saveRedevelopState(
@@ -1567,6 +1707,7 @@ private fun RedevelopSheet(
                                             engineMode = effectiveMode.name,
                                             drMode = drMode,
                                             claritySteps = claritySteps,
+                                            spektraOverrides = spektraOv,
                                         ),
                                     )
                                     onDevelop(
@@ -1608,6 +1749,7 @@ private fun RedevelopSheet(
                                             engineMode = effectiveMode,
                                             drMode = drMode,
                                             claritySteps = claritySteps,
+                                            spektraOverrides = spektraOv,
                                         ),
                                     )
                                 }
@@ -1818,4 +1960,299 @@ private fun RedevelopEvSlider(
         bipolar = true,
         reduceMotion = rememberReduceMotionFromSettings(),
     )
+}
+
+// ---------------------------------------------------------------------------
+// Spektrafilm parity sheet (manifest-driven, Mode A only).
+// Specs come from assets/spektra/develop_manifest.json (pinned reference GUI
+// manifest); values/defaults come from the selected pack's defaults.kv.
+// ---------------------------------------------------------------------------
+
+private data class SpektraSpecUi(
+    val path: String,
+    val section: String,
+    val group: String,
+    val label: String,
+    val tooltip: String,
+    val tier: String,
+    val kind: String,
+    val min: Double?,
+    val max: Double?,
+    val step: Double?,
+    val decimals: Int?,
+    val enum: List<String>,
+    val components: List<String>,
+    val negativeOnly: Boolean,
+)
+
+private fun loadSpektraManifestSpecs(context: android.content.Context): List<SpektraSpecUi> = runCatching {
+    val txt = context.assets.open("spektra/develop_manifest.json").bufferedReader().use { it.readText() }
+    val arr = org.json.JSONObject(txt).getJSONArray("parameters")
+    buildList {
+        for (i in 0 until arr.length()) {
+            val o = arr.getJSONObject(i)
+            fun dOrNull(k: String): Double? = if (o.isNull(k)) null else o.optDouble(k).takeIf { it.isFinite() }
+            fun listStr(k: String): List<String> {
+                val a = o.optJSONArray(k) ?: return emptyList()
+                return List(a.length()) { a.optString(it) }
+            }
+            add(
+                SpektraSpecUi(
+                    path = o.optString("path"),
+                    section = o.optString("section"),
+                    group = o.optString("group"),
+                    label = o.optString("label"),
+                    tooltip = o.optString("tooltip"),
+                    tier = o.optString("tier", "basic"),
+                    kind = o.optString("kind"),
+                    min = dOrNull("min"),
+                    max = dOrNull("max"),
+                    step = dOrNull("step"),
+                    decimals = if (o.isNull("decimals")) null else o.optInt("decimals"),
+                    enum = listStr("enum"),
+                    components = listStr("components"),
+                    negativeOnly = o.optBoolean("negativeOnly"),
+                ),
+            )
+        }
+    }
+}.getOrDefault(emptyList())
+
+/** Translate a pre-parity saved sheet state into reference parameter values. */
+private fun applyLegacySavedToSpektra(values: MutableMap<String, String>, s: Prefs.RedevelopState) {
+    fun num(k: String): Double? = values[k]?.toDoubleOrNull()
+    fun set(k: String, v: Double) {
+        if (values.containsKey(k)) values[k] = SpektraDevelop.formatNumber(v)
+    }
+    fun mul(k: String, f: Double) {
+        num(k)?.let { set(k, it * f) }
+    }
+    set("camera.exposure_compensation_ev", s.ev.toDouble())
+    mul("film_render.halation.halation_amount", s.halationScale.toDouble())
+    num("film_render.halation.scatter_amount")?.let {
+        set("film_render.halation.scatter_amount", minOf(1.0, it * s.scatterScale.toDouble()))
+    }
+    mul("film_render.halation.scatter_spatial_scale", s.halationSize.toDouble())
+    mul("film_render.halation.halation_spatial_scale", s.halationSize.toDouble())
+    num("film_render.halation.boost_ev")?.let { cur ->
+        if (s.boostScale != 1.0f) {
+            set("film_render.halation.boost_ev", Math.log(1.0 + (Math.pow(2.0, cur) - 1.0) * s.boostScale.toDouble()) / Math.log(2.0))
+        }
+    }
+    mul("film_render.grain.particle_area_um2", s.grainScale.toDouble() * s.grainSize.toDouble() * s.grainSize.toDouble())
+    set("film_render.dir_couplers.amount", s.dirAmount.toDouble())
+    mul("film_render.dir_couplers.diffusion_size_um", s.dirSpread.toDouble())
+    mul("film_render.dir_couplers.diffusion_tail_um", s.dirSpread.toDouble())
+    set("camera.lens_blur_um", s.lensBlurUm.toDouble())
+    set("enlarger.y_filter_shift", s.filtrationY.toDouble())
+    set("enlarger.m_filter_shift", s.filtrationM.toDouble())
+    set("enlarger.preflash_exposure", s.preflashExposure.toDouble())
+    set("enlarger.preflash_m_filter_shift", s.preflashM.toDouble())
+    set("enlarger.preflash_y_filter_shift", s.preflashY.toDouble())
+    values["scanner.unsharp_mask"]?.let { cur ->
+        val parts = SpektraDevelop.splitComponents(cur)
+        if (parts.size >= 2) {
+            val amt = parts[1].toDoubleOrNull() ?: return@let
+            values["scanner.unsharp_mask"] = parts[0] + "," + SpektraDevelop.formatNumber(amt * s.unsharpScale.toDouble())
+        }
+    }
+    if (s.printGamma != 1.0f || s.printGammaR != 1.0f || s.printGammaG != 1.0f || s.printGammaB != 1.0f) {
+        values["print_render.density_curves_morph.active"] = "1"
+        set("print_render.density_curves_morph.gamma_factor", s.printGamma.toDouble())
+        set("print_render.density_curves_morph.gamma_factor_red", s.printGammaR.toDouble())
+        set("print_render.density_curves_morph.gamma_factor_green", s.printGammaG.toDouble())
+        set("print_render.density_curves_morph.gamma_factor_blue", s.printGammaB.toDouble())
+    }
+}
+
+@Composable
+private fun SpektraGroup(
+    groupName: String,
+    specs: List<SpektraSpecUi>,
+    values: MutableMap<String, String>,
+    defaults: Map<String, String>,
+    accent: Color,
+    onChange: (String, String) -> Unit,
+) {
+    RedevelopGroupLabel(groupName)
+    val basic = specs.filter { it.tier != "dev" }
+    val dev = specs.filter { it.tier == "dev" }
+    for (spec in basic) {
+        SpektraControl(spec, values[spec.path] ?: defaults[spec.path] ?: "", defaults[spec.path], accent, onChange)
+    }
+    if (dev.isNotEmpty()) {
+        var showDev by remember(groupName) { mutableStateOf(false) }
+        Text(
+            if (showDev) "Hide advanced details" else "Advanced details (${dev.size})",
+            style = FilmTokens.CaptionStyle,
+            color = if (showDev) accent else Muted55,
+            maxLines = 1, softWrap = false,
+            modifier = Modifier
+                .clickable { showDev = !showDev }
+                .padding(vertical = 8.dp),
+        )
+        if (showDev) {
+            for (spec in dev) {
+                SpektraControl(spec, values[spec.path] ?: defaults[spec.path] ?: "", defaults[spec.path], accent, onChange)
+            }
+        }
+    }
+}
+
+@Composable
+private fun SpektraControl(
+    spec: SpektraSpecUi,
+    value: String,
+    defaultValue: String?,
+    accent: Color,
+    onChange: (String, String) -> Unit,
+) {
+    when (spec.kind) {
+        "bool" -> {
+            RedevelopToggleRow(spec.label, SpektraDevelop.isBoolTrue(value), accent, spec.label) { onChange(spec.path, if (it) "1" else "0") }
+        }
+        "enum" -> {
+            RedevelopLabelRow(spec.label, value)
+            if (spec.enum.size <= 4) {
+                IosSegmented(spec.enum, spec.enum.indexOf(value).coerceAtLeast(0), accent, rememberReduceMotionFromSettings(), spec.label) { idx ->
+                    onChange(spec.path, spec.enum[idx])
+                }
+            } else {
+                Column(modifier = Modifier.padding(bottom = 4.dp)) {
+                    for (option in spec.enum) {
+                        val selectedNow = option == value
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onChange(spec.path, option) }
+                                .padding(horizontal = 4.dp, vertical = 7.dp)
+                                .semantics { contentDescription = option },
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                option, style = FilmTokens.BodyStyle,
+                                color = if (selectedNow) Color.White else Muted55,
+                                maxLines = 1, softWrap = false, modifier = Modifier.weight(1f),
+                            )
+                            if (selectedNow) Text("✓", style = FilmTokens.BodyStyle, color = accent, maxLines = 1, softWrap = false)
+                        }
+                    }
+                }
+            }
+        }
+        "floatvec", "intvec" -> {
+            val parts = SpektraDevelop.splitComponents(value)
+            val defParts = SpektraDevelop.splitComponents(defaultValue ?: value)
+            val labels = if (spec.components.size == parts.size) spec.components
+                else (0 until parts.size).map { "Component ${it + 1}" }
+            for (i in parts.indices) {
+                SpektraNumericControl(
+                    label = "${spec.label} · ${labels.getOrElse(i) { "" }}".trimEnd('·', ' '),
+                    valueText = parts[i],
+                    defaultText = defParts.getOrNull(i),
+                    min = spec.min, max = spec.max, step = spec.step,
+                    isInt = spec.kind == "intvec",
+                    isComponent = true,
+                    accent = accent,
+                    onChange = { newPart ->
+                        val next = parts.toMutableList()
+                        next[i] = newPart
+                        onChange(spec.path, SpektraDevelop.joinComponents(next))
+                    },
+                )
+            }
+        }
+        else -> {
+            SpektraNumericControl(
+                label = spec.label,
+                valueText = value,
+                defaultText = defaultValue,
+                min = spec.min, max = spec.max, step = spec.step,
+                isInt = spec.kind == "int",
+                isComponent = false,
+                accent = accent,
+                onChange = { onChange(spec.path, it) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun SpektraNumericControl(
+    label: String,
+    valueText: String,
+    defaultText: String?,
+    min: Double?,
+    max: Double?,
+    step: Double?,
+    isInt: Boolean,
+    isComponent: Boolean,
+    accent: Color,
+    onChange: (String) -> Unit,
+) {
+    val def = defaultText?.toDoubleOrNull() ?: valueText.toDoubleOrNull() ?: 0.0
+    val cur = valueText.toDoubleOrNull() ?: def
+    val st = (step ?: if (isInt) 1.0 else 0.05).takeIf { it > 0.0 } ?: if (isInt) 1.0 else 0.05
+    var low = min ?: if (def >= 0.0) 0.0 else def - maxOf(kotlin.math.abs(def), st * 10.0)
+    var high = max ?: maxOf(def + st * 50.0, if (def > 0.0) def * 3.0 else st * 100.0, low + st * 10.0)
+    if (high <= low) high = low + st * 10.0
+    low = minOf(low, cur)
+    high = maxOf(high, cur)
+    fun format(v: Double): String {
+        val snapped = kotlin.math.round(v / st) * st
+        val clamped = when {
+            min != null && snapped < min -> min
+            max != null && snapped > max -> max
+            else -> snapped
+        }
+        return if (isInt) kotlin.math.round(clamped).toLong().toString() else SpektraDevelop.formatNumber(clamped)
+    }
+    val changed = defaultText != null && valueText != defaultText
+    Row(modifier = Modifier.fillMaxWidth()) {
+        Text(
+            label, style = FilmTokens.BodyStyle, color = Color.White,
+            maxLines = 1, softWrap = false, modifier = Modifier.alignByBaseline(),
+        )
+        Spacer(Modifier.weight(1f))
+        Text(
+            format(cur) + if (changed) " *" else "",
+            style = FilmTokens.DataTextStyle,
+            color = if (changed) accent else Muted55,
+            maxLines = 1, softWrap = false,
+            modifier = Modifier
+                .alignByBaseline()
+                .clickable(enabled = changed) { defaultText?.let(onChange) }
+                .padding(vertical = 4.dp),
+        )
+    }
+    val intervals = ((high - low) / st).toInt()
+    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Box(modifier = Modifier.weight(1f)) {
+            RedevelopRangeSlider(
+                value = cur.toFloat().coerceIn(low.toFloat(), high.toFloat()),
+                min = low.toFloat(),
+                max = high.toFloat(),
+                totalSteps = if (intervals in 1..240) intervals else 0,
+                onValue = { onChange(format(it.toDouble())) },
+                accent = accent,
+                hapticsOn = Prefs.haptics,
+                description = label,
+            )
+        }
+        Text(
+            "−", style = FilmTokens.BodyStyle, color = accent, maxLines = 1, softWrap = false,
+            modifier = Modifier
+                .clickable { onChange(format(cur - st)) }
+                .padding(horizontal = 10.dp, vertical = 8.dp)
+                .semantics { contentDescription = "Decrease $label" },
+        )
+        Text(
+            "+", style = FilmTokens.BodyStyle, color = accent, maxLines = 1, softWrap = false,
+            modifier = Modifier
+                .clickable { onChange(format(cur + st)) }
+                .padding(horizontal = 10.dp, vertical = 8.dp)
+                .semantics { contentDescription = "Increase $label" },
+        )
+    }
+    if (isComponent) Spacer(Modifier.height(2.dp))
 }

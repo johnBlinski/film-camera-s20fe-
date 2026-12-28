@@ -10,6 +10,7 @@
 #include "grain.h"
 #include "pack.h"
 #include "spatial.h"
+#include "spektra.h"
 #include "turbojpeg.h"  // libjpeg-turbo (vendored): guaranteed 4:4:4 JPEG encode
 
 #include <algorithm>
@@ -19,7 +20,11 @@
 #include <cstring>
 #include <fstream>
 #include <cstdlib>
+#include <limits>
+#include <memory>
+#include <numeric>
 #include <mutex>
+#include <sstream>
 #include <vector>
 
 namespace fc {
@@ -351,6 +356,965 @@ void applyHalation(Image3& img, float pixelSizeUm, const Pack& p, float halation
           }
     });
   }
+}
+
+// ---------------------------------------------------------------------------
+// Spektrafilm develop-parity runtime wiring (Mode A).
+// Loads the shared spectral core + per-pack spectral profiles/defaults exported
+// from the pinned reference and runs the reference stage order:
+//   auto-exposure -> crop/rescale -> film raw -> exposure comp -> boost ->
+//   camera diffusion -> lens blur -> halation/scatter -> filming B/W factor ->
+//   log10 -> DIR -> grain -> [print: enlarger LUT -> print exposure/BW factor ->
+//   enlarger diffusion -> paper morph curves | scan film] -> scanner LUT ->
+//   scanner B/W -> print glare -> XYZ->RGB -> output gamut -> scanner blur/
+//   unsharp -> CCTF (in the shared encode tail).
+// ---------------------------------------------------------------------------
+
+std::shared_ptr<const spektra::SpectralCore> loadSpektraCoreCached(const std::string& path) {
+  static std::mutex cacheMutex;
+  static std::map<std::string, std::shared_ptr<spektra::SpectralCore>> cache;
+  std::lock_guard<std::mutex> lk(cacheMutex);
+  auto it = cache.find(path);
+  if (it != cache.end()) return it->second;
+  auto core = std::make_shared<spektra::SpectralCore>();
+  std::string error;
+  if (!spektra::loadCore(path, *core, error)) return nullptr;
+  cache.emplace(path, core);
+  return core;
+}
+
+bool fileExistsNative(const std::string& path) {
+  std::ifstream f(path, std::ios::binary);
+  return f.good();
+}
+
+std::string fmtNum(double v) {
+  char buf[64];
+  std::snprintf(buf, sizeof(buf), "%.10g", v);
+  return buf;
+}
+
+bool overrideHasKey(const std::string& text, const std::string& key) {
+  const std::string needle = key + "=";
+  size_t pos = 0;
+  while (pos <= text.size()) {
+    const size_t eol = text.find('\n', pos);
+    const size_t end = eol == std::string::npos ? text.size() : eol;
+    std::string line = text.substr(pos, end - pos);
+    if (!line.empty() && line[0] != '#') {
+      const size_t eq = line.find('=');
+      if (eq != std::string::npos && line.substr(0, eq) == key) return true;
+    }
+    if (eol == std::string::npos) break;
+    pos = eol + 1;
+  }
+  (void)needle;
+  return false;
+}
+
+void applyLegacyMappings(spektra::ParamSet& P, const EngineParams& prm, const std::string& overridesText) {
+  auto hasO = [&](const char* key) { return overrideHasKey(overridesText, key); };
+  auto setNum = [&](const char* key, double v) { P.values[key] = fmtNum(v); };
+  auto mulNum = [&](const char* key, double f) {
+    if (P.has(key)) setNum(key, P.number(key) * f);
+  };
+  // Exposure: the sheet's camera compensation is the re-develop delta; the
+  // capture wheel sceneEv is always added (it is already in the RAW exposure
+  // and keys the reference print compensation), as is legacy filmEv when the
+  // sheet did not set an explicit compensation override.
+  if (hasO("camera.exposure_compensation_ev") && P.has("camera.exposure_compensation_ev"))
+    setNum("camera.exposure_compensation_ev", P.number("camera.exposure_compensation_ev") + (double)prm.sceneEv);
+  else
+    setNum("camera.exposure_compensation_ev", (double)prm.sceneEv + (double)prm.filmEv);
+  if (!hasO("enlarger.print_exposure") && P.has("enlarger.print_exposure") &&
+      prm.printExposureCompensationEv != 0.0f)
+    setNum("enlarger.print_exposure", P.number("enlarger.print_exposure") * std::pow(2.0, (double)prm.printExposureCompensationEv));
+  if (!hasO("enlarger.print_exposure_compensation"))
+    P.values["enlarger.print_exposure_compensation"] = prm.autoPrintExposure ? "1" : "0";
+  if (!hasO("io.output_color_space"))
+    P.values["io.output_color_space"] = prm.gamut == 1 ? "Display P3" : "sRGB";
+  if (!hasO("film_render.halation.halation_amount")) mulNum("film_render.halation.halation_amount", prm.halationScale);
+  if (!hasO("film_render.halation.scatter_amount") && P.has("film_render.halation.scatter_amount"))
+    setNum("film_render.halation.scatter_amount",
+           std::min(1.0, P.number("film_render.halation.scatter_amount") * (double)prm.scatterScale));
+  if (!hasO("film_render.halation.scatter_spatial_scale")) mulNum("film_render.halation.scatter_spatial_scale", prm.halationSize);
+  if (!hasO("film_render.halation.halation_spatial_scale")) mulNum("film_render.halation.halation_spatial_scale", prm.halationSize);
+  if (!hasO("film_render.halation.boost_ev") && prm.boostScale != 1.0f && P.has("film_render.halation.boost_ev")) {
+    const double cur = P.number("film_render.halation.boost_ev");
+    setNum("film_render.halation.boost_ev", std::log2(1.0 + (std::pow(2.0, cur) - 1.0) * (double)prm.boostScale));
+  }
+  // Legacy grain amount semantics (grain.cpp): grainScale 0 = grain OFF,
+  // 1 = exact reference density; particle count scales inversely with
+  // grainScale, which is exactly particle_area *= grainScale. grainSize 0
+  // is treated as 1. Map "off" to the reference active=false instead of a
+  // zero particle area (which would corrupt the whole grain stage).
+  if (!hasO("film_render.grain.particle_area_um2")) {
+    const float gs = prm.grainScale;
+    const float gz = prm.grainSize > 0.0f ? prm.grainSize : 1.0f;
+    if (gs > 0.0f) {
+      mulNum("film_render.grain.particle_area_um2", (double)gs * (double)gz * (double)gz);
+    } else if (P.has("film_render.grain.active")) {
+      P.values["film_render.grain.active"] = "0";
+    }
+  }
+  if (!hasO("film_render.dir_couplers.amount")) setNum("film_render.dir_couplers.amount", prm.dirAmount);
+  if (!hasO("film_render.dir_couplers.diffusion_size_um")) mulNum("film_render.dir_couplers.diffusion_size_um", prm.dirSpread);
+  if (!hasO("film_render.dir_couplers.diffusion_tail_um")) mulNum("film_render.dir_couplers.diffusion_tail_um", prm.dirSpread);
+  if (!hasO("camera.lens_blur_um")) setNum("camera.lens_blur_um", prm.lensBlurUm);
+  if (!hasO("film_render.density_curve_gamma")) setNum("film_render.density_curve_gamma", prm.densityCurveGamma);
+  if (!hasO("enlarger.y_filter_shift")) setNum("enlarger.y_filter_shift", prm.filtrationY);
+  if (!hasO("enlarger.m_filter_shift")) setNum("enlarger.m_filter_shift", prm.filtrationM);
+  if (!hasO("enlarger.preflash_exposure")) setNum("enlarger.preflash_exposure", prm.preflashExposure);
+  if (!hasO("enlarger.preflash_m_filter_shift")) setNum("enlarger.preflash_m_filter_shift", prm.preflashM);
+  if (!hasO("enlarger.preflash_y_filter_shift")) setNum("enlarger.preflash_y_filter_shift", prm.preflashY);
+  if (!hasO("scanner.unsharp_mask") && P.has("scanner.unsharp_mask") && prm.unsharpScale != 1.0f) {
+    auto v = P.vec3("scanner.unsharp_mask");
+    v[1] *= prm.unsharpScale;
+    P.values["scanner.unsharp_mask"] = fmtNum(v[0]) + "," + fmtNum(v[1]);
+  }
+  const bool legacyGamma = prm.printGamma != 1.0f || prm.printGammaR != 1.0f ||
+                           prm.printGammaG != 1.0f || prm.printGammaB != 1.0f;
+  if (legacyGamma && !hasO("print_render.density_curves_morph.gamma_factor")) {
+    P.values["print_render.density_curves_morph.active"] = "1";
+    setNum("print_render.density_curves_morph.gamma_factor", prm.printGamma);
+    if (!hasO("print_render.density_curves_morph.gamma_factor_red")) setNum("print_render.density_curves_morph.gamma_factor_red", prm.printGammaR);
+    if (!hasO("print_render.density_curves_morph.gamma_factor_green")) setNum("print_render.density_curves_morph.gamma_factor_green", prm.printGammaG);
+    if (!hasO("print_render.density_curves_morph.gamma_factor_blue")) setNum("print_render.density_curves_morph.gamma_factor_blue", prm.printGammaB);
+  }
+}
+
+// Reference auto-exposure measurement (utils/autoexposure.py) on a <=256px
+// nearest-preview of the ProPhoto-linear frame; scale applied to the full image.
+void applyAutoExposureParity(Image3& img, const spektra::ParamSet& P) {
+  const bool aeDbg = std::getenv("FC_DEBUG") != nullptr;
+  if (aeDbg)
+    std::fprintf(stderr, "[fc] parity AE enter: active=%d method=%s img=%dx%d\n",
+                 P.boolean("camera.auto_exposure") ? 1 : 0, P.str("camera.auto_exposure_method").c_str(), img.w, img.h);
+  if (!P.boolean("camera.auto_exposure")) return;
+  const std::string method = P.str("camera.auto_exposure_method");
+  const int maxDim = std::max(img.w, img.h);
+  const double scale = maxDim > 256 ? 256.0 / (double)maxDim : 1.0;
+  const int w2 = std::max(1, (int)std::round(img.w * scale));
+  const int h2 = std::max(1, (int)std::round(img.h * scale));
+  const Mat3 pp2xyz = proPhotoToXyz();
+  const float y0 = pp2xyz[1][0], y1 = pp2xyz[1][1], y2 = pp2xyz[1][2];
+  std::vector<std::vector<float>> Y(h2, std::vector<float>(w2, 0.0f));
+  for (int y = 0; y < h2; ++y) {
+    const int sy = std::min(img.h - 1, (int)((y + 0.5) / scale));
+    for (int x = 0; x < w2; ++x) {
+      const int sx = std::min(img.w - 1, (int)((x + 0.5) / scale));
+      const size_t i = ((size_t)sy * img.w + sx) * 3;
+      Y[y][x] = y0 * img.px[i] + y1 * img.px[i + 1] + y2 * img.px[i + 2];
+    }
+  }
+  auto meanAll = [&]() {
+    double s = 0.0;
+    for (auto& row : Y) for (float v : row) s += v;
+    return s / std::max(1, w2 * h2);
+  };
+  double weighted = 0.0;
+  if (method == "average") {
+    weighted = meanAll();
+  } else if (method == "median") {
+    std::vector<float> all;
+    all.reserve(Y.size() * (Y.empty() ? 0 : Y[0].size()));
+    for (auto& row : Y) for (float v : row) all.push_back(v);
+    if (all.empty()) return;
+    const size_t mid = all.size() / 2;
+    std::nth_element(all.begin(), all.begin() + (long)mid, all.end());
+    weighted = all[mid];
+    if (all.size() % 2 == 0) {
+      float lo = all[mid];
+      for (size_t i = 0; i < mid; ++i) lo = std::min(lo, all[i]);
+      // exact median: nth_element puts lo at mid-1 region after partition; use sort for even counts (small preview)
+      std::sort(all.begin(), all.end());
+      weighted = 0.5 * ((double)all[mid - 1] + (double)all[mid]);
+    }
+  } else if (method == "center_weighted" || method == "partial" || method == "multi_zone") {
+    const double normH = (double)h2 / std::max(h2, w2), normW = (double)w2 / std::max(h2, w2);
+    double sum = 0.0, wsum = 0.0;
+    double ringSum[3] = {0, 0, 0};
+    long ringCnt[3] = {0, 0, 0};
+    for (int y = 0; y < h2; ++y) {
+      const double yy = ((double)y / h2 - 0.5) * normH;
+      for (int x = 0; x < w2; ++x) {
+        const double xx = ((double)x / w2 - 0.5) * normW;
+        double wgt = 0.0;
+        if (method == "center_weighted") {
+          wgt = std::exp(-(xx * xx + yy * yy) / (2 * 0.2 * 0.2));
+        } else if (method == "partial") {
+          wgt = std::hypot(xx, yy) < 0.15 ? 1.0 : 0.0;
+        } else {
+          const double r = std::hypot(xx, yy);
+          const int ring = r < 0.05 ? 0 : (r < 0.25 ? 1 : (r < 0.50 ? 2 : -1));
+          if (ring >= 0) { ringSum[ring] += Y[y][x]; ++ringCnt[ring]; }
+          continue;
+        }
+        sum += Y[y][x] * wgt;
+        wsum += wgt;
+      }
+    }
+    if (method == "multi_zone") {
+      const double rw[3] = {0.50, 0.30, 0.20};
+      double ws = 0.0, wt = 0.0;
+      for (int r = 0; r < 3; ++r) if (ringCnt[r] > 0) { ws += rw[r] * (ringSum[r] / ringCnt[r]); wt += rw[r]; }
+      weighted = wt > 0 ? ws / wt : meanAll();
+    } else {
+      if (wsum <= 0) weighted = meanAll();
+      else weighted = sum / wsum;
+    }
+  } else if (method == "matrix") {
+    const int cellH = h2 / 5, cellW = w2 / 5;
+    if (cellH <= 0 || cellW <= 0) {
+      weighted = meanAll();
+    } else {
+      double zoneW[25];
+      double zoneM[25];
+      double wt = 0.0;
+      for (int r = 0; r < 5; ++r) for (int c = 0; c < 5; ++c) {
+        double s = 0.0;
+        long cnt = 0;
+        for (int y = r * cellH; y < (r + 1) * cellH; ++y)
+          for (int x = c * cellW; x < (c + 1) * cellW; ++x) { s += Y[y][x]; ++cnt; }
+        const double dy = (2.0 * r - 4.0) / 2.0, dx = (2.0 * c - 4.0) / 2.0;
+        const double dist = std::hypot(dx, dy) / std::sqrt(2.0);
+        const double wgt = 0.5 * (1.0 + std::cos(3.14159265358979323846 * dist));
+        zoneW[r * 5 + c] = wgt;
+        zoneM[r * 5 + c] = cnt ? s / cnt : 0.0;
+        wt += wgt;
+      }
+      double ws = 0.0;
+      for (int i = 0; i < 25; ++i) ws += zoneW[i] * zoneM[i];
+      weighted = wt > 0 ? ws / wt : meanAll();
+    }
+  } else if (method == "highlight_weighted") {
+    double num = 0.0, den = 0.0;
+    for (auto& row : Y) for (float v : row) {
+      const double wgt = (double)v * (double)v;
+      num += v * wgt;
+      den += wgt;
+    }
+    weighted = den < 1e-12 ? meanAll() : num / den;
+  } else {
+    weighted = 0.184;  // reference else-branch: exposure = 1 -> EV 0
+  }
+  const double exposure = weighted / 0.184;
+  if (!(exposure > 0.0) || !std::isfinite(exposure)) return;
+  const double ev = -std::log2(exposure);
+  if (aeDbg)
+    std::fprintf(stderr, "[fc] parity auto-exposure meanY=%.4f ev=%.3f\n", weighted, ev);
+  if (!std::isfinite(ev) || ev == 0.0) return;
+  const float s = (float)std::exp2(ev);
+  parallelBlocks(img.h, [&](int yy0, int yy1) {
+    const size_t rowElems = (size_t)img.w * 3;
+    for (size_t i = (size_t)yy0 * rowElems; i < (size_t)yy1 * rowElems; ++i) img.px[i] *= s;
+  });
+}
+
+void cropParity(Image3& img, const spektra::ParamSet& P) {
+  if (!P.boolean("io.crop")) return;
+  const auto center = P.vector("io.crop_center");
+  const auto size = P.vector("io.crop_size");
+  if (center.size() != 2 || size.size() != 2) throw std::invalid_argument("io.crop_center/crop_size must contain two components");
+  const int shapeH = img.h, shapeW = img.w;
+  const int cnH = (int)std::nearbyint(shapeH * center[1]);
+  const int cnW = (int)std::nearbyint(shapeW * center[0]);
+  const int maxDim = std::max(shapeH, shapeW);
+  int szH = (int)std::nearbyint(maxDim * size[1]);
+  int szW = (int)std::nearbyint(maxDim * size[0]);
+  szH = std::max(1, std::min(shapeH, szH));
+  szW = std::max(1, std::min(shapeW, szW));
+  int y0 = (int)std::nearbyint(cnH - szH / 2.0);
+  int x0 = (int)std::nearbyint(cnW - szW / 2.0);
+  if (y0 < 0) y0 = 0;
+  if (x0 < 0) x0 = 0;
+  if (y0 + szH > shapeH) y0 = shapeH - szH;
+  if (x0 + szW > shapeW) x0 = shapeW - szW;
+  y0 = std::max(0, y0); x0 = std::max(0, x0);
+  Image3 out(szW, szH);
+  parallelBlocks(szH, [&](int yy0, int yy1) {
+    for (int y = yy0; y < yy1; ++y)
+      for (int x = 0; x < szW; ++x) {
+        const size_t si = ((size_t)(y0 + y) * img.w + (x0 + x)) * 3;
+        const size_t di = ((size_t)y * szW + x) * 3;
+        out.px[di] = img.px[si]; out.px[di + 1] = img.px[si + 1]; out.px[di + 2] = img.px[si + 2];
+      }
+  });
+  img = std::move(out);
+}
+
+// Catmull-Rom cubic rescale (skimage order=3 stand-in; exact for scale=1).
+void resizeParity(Image3& img, float scale) {
+  if (scale == 1.0f || !(scale > 0.0f)) return;
+  const int nw = std::max(1, (int)std::nearbyint(img.w * scale));
+  const int nh = std::max(1, (int)std::nearbyint(img.h * scale));
+  if (nw == img.w && nh == img.h) return;
+  auto cubicW = [](float t) {
+    const float a = -0.5f;
+    const float x = std::fabs(t);
+    if (x < 1.0f) return (a + 2.0f) * x * x * x - (a + 3.0f) * x * x + 1.0f;
+    if (x < 2.0f) return a * x * x * x - 5.0f * a * x * x + 8.0f * a * x - 4.0f * a;
+    return 0.0f;
+  };
+  auto sampleH = [&](const Image3& src, int x, int y, int c) -> float {
+    const float pos = (x + 0.5f) / scale - 0.5f;
+    const int base = (int)std::floor(pos);
+    float s = 0.0f;
+    for (int k = -1; k <= 2; ++k) {
+      const int sx = base + k;
+      const float v = (sx >= 0 && sx < src.w) ? src.at(sx, y, c) : 0.0f;
+      s += v * cubicW(pos - sx);
+    }
+    return s;
+  };
+  Image3 tmp(nw, img.h);
+  parallelBlocks(tmp.h, [&](int y0, int y1) {
+    for (int y = y0; y < y1; ++y)
+      for (int x = 0; x < nw; ++x)
+        for (int c = 0; c < 3; ++c) tmp.at(x, y, c) = sampleH(img, x, y, c);
+  });
+  Image3 out(nw, nh);
+  parallelBlocks(nh, [&](int y0, int y1) {
+    for (int y = y0; y < y1; ++y) {
+      const float pos = (y + 0.5f) / scale - 0.5f;
+      const int base = (int)std::floor(pos);
+      for (int k = -1; k <= 2; ++k) {
+        const int sy = base + k;
+        const float wgt = cubicW(pos - sy);
+        if (wgt == 0.0f) continue;
+        const bool inside = sy >= 0 && sy < tmp.h;
+        for (int x = 0; x < nw; ++x)
+          for (int c = 0; c < 3; ++c) {
+            const float v = inside ? tmp.at(x, sy, c) : 0.0f;
+            if (k == -1 && y == y0) out.at(x, y, c) = 0.0f;
+            out.at(x, y, c) += v * wgt;
+          }
+      }
+    }
+  });
+  img = std::move(out);
+}
+
+struct DiffusionShapeParity {
+  float coreLambda, coreSpread;
+  int coreN;
+  float haloLambda, haloSpread;
+  int haloN;
+  float bloomLambda, bloomSpread;
+  int bloomN;
+  float bloomAlpha;
+  float wc, wh, wb, warmBase, gain;
+};
+const DiffusionShapeParity* diffusionShapeFor(const std::string& family) {
+  static const std::map<std::string, DiffusionShapeParity> shapes = {
+      {"glimmerglass", {10.f, 1.5f, 2, 50.f, 2.f, 3, 260.f, 2.5f, 4, 3.2f, .60f, .30f, .10f, 0.f, .65f}},
+      {"black_pro_mist", {16.f, 1.5f, 2, 95.f, 2.f, 3, 380.f, 2.5f, 4, 3.5f, .40f, .47f, .13f, .65f, .75f}},
+      {"pro_mist", {14.f, 1.5f, 2, 150.f, 2.f, 3, 650.f, 2.5f, 4, 2.9f, .28f, .42f, .30f, .40f, 1.05f}},
+      {"cinebloom", {20.f, 1.5f, 2, 200.f, 2.f, 3, 1000.f, 2.5f, 4, 2.5f, .22f, .30f, .48f, .85f, 1.f}},
+  };
+  auto it = shapes.find(family);
+  return it == shapes.end() ? nullptr : &it->second;
+}
+void expandDiffusionGroup(float lambda, float spread, int n, bool bloom, float alpha,
+                          std::vector<float>& lambdas, std::vector<float>& weights) {
+  lambdas.clear(); weights.clear();
+  if (n <= 1 || spread <= 1.0f) { lambdas.push_back(lambda); weights.push_back(1.0f); return; }
+  const float lo = std::log(lambda / spread), hi = std::log(lambda * spread);
+  double sum = 0.0;
+  for (int i = 0; i < n; ++i) {
+    const float lam = std::exp(lo + (hi - lo) * (n == 1 ? 0.0f : (float)i / (float)(n - 1)));
+    lambdas.push_back(lam);
+    const double w = bloom ? std::pow((double)lam, 2.0 - (double)alpha) : 1.0;
+    weights.push_back((float)w);
+    sum += w;
+  }
+  for (float& w : weights) w = (float)(w / sum);
+}
+float diffusionStrengthToScatter(float strength, float gain) {
+  if (strength <= 0.0f) return 0.0f;
+  static const float breaks[5] = {0.125f, 0.25f, 0.5f, 1.0f, 2.0f};
+  static const float fracs[5] = {0.10f, 0.20f, 0.35f, 0.55f, 0.75f};
+  const float ls = std::log2(std::max(strength, 1e-6f));
+  float base = fracs[4];
+  if (ls <= std::log2(breaks[0])) base = fracs[0];
+  else {
+    for (int i = 0; i < 4; ++i) {
+      const float x0 = std::log2(breaks[i]), x1 = std::log2(breaks[i + 1]);
+      if (ls >= x0 && ls <= x1) {
+        base = fracs[i] + (fracs[i + 1] - fracs[i]) * (ls - x0) / (x1 - x0);
+        break;
+      }
+    }
+  }
+  return std::max(0.0f, std::min(0.99f, base * gain));
+}
+void applyDiffusionParity(Image3& img, const spektra::ParamSet& P, const char* prefix, float pixelSizeUm) {
+  const std::string base = prefix;
+  if (!P.boolean(base + ".active")) return;
+  const float strength = (float)P.number(base + ".strength");
+  const float spatial = (float)P.number(base + ".spatial_scale");
+  if (strength <= 0.0f || spatial <= 0.0f) return;
+  const std::string family = P.str(base + ".filter_family");
+  const DiffusionShapeParity* sh = diffusionShapeFor(family);
+  if (!sh) return;
+  const float ps = diffusionStrengthToScatter(strength, sh->gain);
+  if (ps <= 0.0f) return;
+  const float ci = (float)P.number(base + ".core_intensity"), hi = (float)P.number(base + ".halo_intensity"), bi = (float)P.number(base + ".bloom_intensity");
+  float wc = sh->wc * std::max(ci, 0.0f), wh = sh->wh * std::max(hi, 0.0f), wb = sh->wb * std::max(bi, 0.0f);
+  const float wtot = wc + wh + wb;
+  if (wtot <= 0.0f) { wc = sh->wc; wh = sh->wh; wb = sh->wb; }
+  else { wc /= wtot; wh /= wtot; wb /= wtot; }
+  const float cs = std::max((float)P.number(base + ".core_size"), 1e-6f);
+  const float hs = std::max((float)P.number(base + ".halo_size"), 1e-6f);
+  const float bs = std::max((float)P.number(base + ".bloom_size"), 1e-6f);
+  std::vector<float> coreL, coreW, haloL, haloW, bloomL, bloomW;
+  expandDiffusionGroup(sh->coreLambda * cs, sh->coreSpread, sh->coreN, false, 0, coreL, coreW);
+  expandDiffusionGroup(sh->haloLambda * hs, sh->haloSpread, sh->haloN, false, 0, haloL, haloW);
+  expandDiffusionGroup(sh->bloomLambda * bs, sh->bloomSpread, sh->bloomN, true, sh->bloomAlpha, bloomL, bloomW);
+  // Halo per-channel weights (energy-conserving warmth redistribution).
+  const float warmth = std::max(-1.5f, std::min(1.5f, sh->warmBase + (float)P.number(base + ".halo_warmth")));
+  const int hn = (int)haloW.size();
+  float haloPerCh[3][8] = {};
+  for (int c = 0; c < 3; ++c) for (int i = 0; i < hn; ++i) haloPerCh[c][i] = haloW[i];
+  if (hn >= 2) {
+    std::vector<float> g(hn);
+    double avg = 0.0;
+    for (int i = 0; i < hn; ++i) { g[i] = hn == 1 ? 0 : -1.0f + 2.0f * i / (float)(hn - 1); avg += g[i] * haloW[i]; }
+    for (float& v : g) v -= (float)avg;
+    static const float axis[3] = {1.30f, 0.15f, -1.45f};
+    const float target = std::accumulate(haloW.begin(), haloW.end(), 0.0f);
+    for (int c = 0; c < 3; ++c) {
+      float raw[8];
+      float sum = 0.0f;
+      for (int i = 0; i < hn; ++i) {
+        raw[i] = std::max(0.0f, haloW[i] * (1.0f + warmth * axis[c] * g[i]));
+        sum += raw[i];
+      }
+      for (int i = 0; i < hn; ++i) haloPerCh[c][i] = sum > 0.0f ? raw[i] * target / sum : haloW[i];
+    }
+  }
+  Image3 blurred(img.w, img.h);
+  Image3 tmp(img.w, img.h);
+  auto addComponent = [&](const std::vector<float>& lambdas, const std::vector<float>& weights,
+                          float groupWeight, const float* perChannel /*optional [n] per channel or nullptr*/) {
+    for (size_t i = 0; i < lambdas.size(); ++i) {
+      const float lamPx = std::max(1e-6f, lambdas[i] * spatial / pixelSizeUm);
+      float dec[3] = {lamPx, lamPx, lamPx};
+      exponentialFilter(img, tmp, dec);
+      parallelBlocks(img.h, [&](int y0, int y1) {
+        const size_t rowElems = (size_t)img.w * 3;
+        for (size_t yy = y0; yy < (size_t)y1; ++yy)
+          for (size_t idx = yy * rowElems; idx < (yy + 1) * rowElems; ++idx) {
+            const int c = (int)((idx % rowElems) % 3);
+            const float wgt = perChannel ? perChannel[c * lambdas.size() + i] : weights[i];
+            blurred.px[idx] += groupWeight * wgt * tmp.px[idx];
+          }
+      });
+    }
+  };
+  addComponent(coreL, coreW, wc, nullptr);
+  {
+    // Halo: per-channel weights differ; blur once per component (shared lambda).
+    float flat[3][8];
+    for (int c = 0; c < 3; ++c) for (size_t i = 0; i < haloL.size(); ++i) flat[c][i] = haloPerCh[c][i];
+    addComponent(haloL, haloW, wh, &flat[0][0]);
+  }
+  addComponent(bloomL, bloomW, wb, nullptr);
+  parallelBlocks(img.h, [&](int y0, int y1) {
+    const size_t rowElems = (size_t)img.w * 3;
+    for (size_t i = (size_t)y0 * rowElems; i < (size_t)y1 * rowElems; ++i)
+      img.px[i] = (1.0f - ps) * img.px[i] + ps * blurred.px[i];
+  });
+}
+
+void applyHalationParity(Image3& img, float pixelSizeUm, const spektra::ParamSet& P) {
+  if (!P.boolean("film_render.halation.active")) return;
+  if (std::getenv("FC_DEBUG")) {
+    std::fprintf(stderr, "[fc] halation px=%.4f scatter=%.4g/%.4g w=%g,%g,%g core=%g,%g,%g tail=%g,%g,%g amount=%g strength=%g,%g,%g sigma=%g,%g,%g nB=%d rho=%g renorm=%d\n",
+                 pixelSizeUm,
+                 P.number("film_render.halation.scatter_amount"), P.number("film_render.halation.scatter_spatial_scale"),
+                 P.vec3("film_render.halation.scatter_tail_weight")[0], P.vec3("film_render.halation.scatter_tail_weight")[1], P.vec3("film_render.halation.scatter_tail_weight")[2],
+                 P.vec3("film_render.halation.scatter_core_um")[0], P.vec3("film_render.halation.scatter_core_um")[1], P.vec3("film_render.halation.scatter_core_um")[2],
+                 P.vec3("film_render.halation.scatter_tail_um")[0], P.vec3("film_render.halation.scatter_tail_um")[1], P.vec3("film_render.halation.scatter_tail_um")[2],
+                 P.number("film_render.halation.halation_amount"),
+                 P.vec3("film_render.halation.halation_strength")[0], P.vec3("film_render.halation.halation_strength")[1], P.vec3("film_render.halation.halation_strength")[2],
+                 P.vec3("film_render.halation.halation_first_sigma_um")[0], P.vec3("film_render.halation.halation_first_sigma_um")[1], P.vec3("film_render.halation.halation_first_sigma_um")[2],
+                 P.integer("film_render.halation.halation_n_bounces"), P.number("film_render.halation.halation_bounce_decay"),
+                 P.boolean("film_render.halation.halation_renormalize") ? 1 : 0);
+  }
+  const float sAmount = (float)P.number("film_render.halation.scatter_amount");
+  const float sScale = (float)P.number("film_render.halation.scatter_spatial_scale");
+  const auto wS = P.vec3("film_render.halation.scatter_tail_weight");
+  const auto coreUm = P.vec3("film_render.halation.scatter_core_um");
+  const auto tailUm = P.vec3("film_render.halation.scatter_tail_um");
+  float sigmaCore[3], lambdaTail[3];
+  bool anyScatter = false;
+  for (int c = 0; c < 3; ++c) {
+    sigmaCore[c] = std::max(1e-6f, coreUm[c] * sScale / pixelSizeUm);
+    lambdaTail[c] = std::max(1e-6f, tailUm[c] * sScale / pixelSizeUm);
+    anyScatter = anyScatter || coreUm[c] > 0 || tailUm[c] > 0;
+  }
+  if (sAmount > 0.0f && anyScatter) {
+    Image3 coreB(img.w, img.h), tailB(img.w, img.h);
+    gaussianFilter(img, coreB, sigmaCore);
+    exponentialFilter(img, tailB, lambdaTail);
+    parallelBlocks(img.h, [&](int y0, int y1) {
+      for (int y = y0; y < y1; ++y)
+        for (int x = 0; x < img.w; ++x)
+          for (int c = 0; c < 3; ++c) {
+            const size_t i = ((size_t)y * img.w + x) * 3 + c;
+            const float scattered = (1.0f - wS[c]) * coreB.px[i] + wS[c] * tailB.px[i];
+            img.px[i] = (1.0f - sAmount) * img.px[i] + sAmount * scattered;
+          }
+    });
+  }
+  const float hAmount = (float)P.number("film_render.halation.halation_amount");
+  const float hScale = (float)P.number("film_render.halation.halation_spatial_scale");
+  const auto strength = P.vec3("film_render.halation.halation_strength");
+  const auto sigmaUm = P.vec3("film_render.halation.halation_first_sigma_um");
+  float aTot[3] = {strength[0] * hAmount, strength[1] * hAmount, strength[2] * hAmount};
+  float sigmaH[3];
+  bool anyH = false, anySig = false;
+  for (int c = 0; c < 3; ++c) {
+    sigmaH[c] = sigmaUm[c] * hScale / pixelSizeUm;
+    anyH = anyH || aTot[c] > 0;
+    anySig = anySig || sigmaH[c] > 0;
+  }
+  const int nB = P.integer("film_render.halation.halation_n_bounces");
+  const float rho = (float)P.number("film_render.halation.halation_bounce_decay");
+  if (nB >= 1 && anyH && anySig) {
+    float decaySum = 0.0f;
+    std::vector<float> wgt(nB);
+    for (int k = 0; k < nB; ++k) { wgt[k] = std::pow(rho, (float)k); decaySum += wgt[k]; }
+    for (float& w : wgt) w /= decaySum;
+    Image3 blurAcc(img.w, img.h), tmp(img.w, img.h);
+    for (int k = 0; k < nB; ++k) {
+      const float sk = std::sqrt((float)(k + 1));
+      float sig[3] = {std::max(1e-6f, sigmaH[0] * sk), std::max(1e-6f, sigmaH[1] * sk), std::max(1e-6f, sigmaH[2] * sk)};
+      gaussianFilter(img, tmp, sig);
+      const float wk = wgt[k];
+      parallelBlocks(img.h, [&](int y0, int y1) {
+        const size_t rowElems = (size_t)img.w * 3;
+        for (size_t i = (size_t)y0 * rowElems; i < (size_t)y1 * rowElems; ++i) blurAcc.px[i] += wk * tmp.px[i];
+      });
+    }
+    const bool renorm = P.boolean("film_render.halation.halation_renormalize");
+    parallelBlocks(img.h, [&](int y0, int y1) {
+      for (int y = y0; y < y1; ++y)
+        for (int x = 0; x < img.w; ++x)
+          for (int c = 0; c < 3; ++c) {
+            const size_t i = ((size_t)y * img.w + x) * 3 + c;
+            float v = img.px[i] + aTot[c] * blurAcc.px[i];
+            img.px[i] = renorm ? v / (1.0f + aTot[c]) : v;
+          }
+    });
+  }
+}
+
+float interpClampParity(float x, const std::vector<float>& xs, const std::vector<float>& ys) {
+  const int n = (int)xs.size();
+  if (n == 0) return 0.0f;
+  if (n == 1 || x <= xs.front()) return ys.front();
+  if (x >= xs.back()) return ys.back();
+  int lo = 0, hi = n - 1;
+  while (hi - lo > 1) {
+    const int mid = (lo + hi) / 2;
+    if (xs[mid] <= x) lo = mid; else hi = mid;
+  }
+  const float t = xs[hi] != xs[lo] ? (x - xs[lo]) / (xs[hi] - xs[lo]) : 0.0f;
+  return ys[lo] + t * (ys[hi] - ys[lo]);
+}
+
+bool developSpektraParity(Image3& img, spektra::Runtime& rt) {
+  const bool dbgStages = std::getenv("FC_DEBUG") != nullptr;
+  auto dbgMean = [&](const char* name, const Image3& im) {
+    if (!dbgStages) return;
+    double s[3] = {0, 0, 0};
+    for (size_t i = 0; i + 2 < im.px.size(); i += 3) for (int c = 0; c < 3; ++c) s[c] += im.px[i + c];
+    const size_t n = im.px.size() / 3;
+    std::fprintf(stderr, "[fc] parity %-14s mean %.5f %.5f %.5f\n", name, s[0] / n, s[1] / n, s[2] / n);
+  };
+  dbgMean("input", img);
+  const auto& P = rt.params;
+  // Verification hook: dump per-stage planes at the reference tap boundaries
+  // (log_e_film, cmy_film, log_e_print, cmy_print, out_linear) so the pinned
+  // Python pipeline can be replayed stage-by-stage on identical data.
+  const char* dumpStageEnv = std::getenv("FC_DUMPSTAGE");
+  auto dumpStage = [&](const char* name, const Image3& im) {
+    if (!dumpStageEnv) return;
+    std::ofstream f(std::string(dumpStageEnv) + name + ".f32", std::ios::binary);
+    if (!f) return;
+    const int32_t wh[2] = {im.w, im.h};
+    f.write((const char*)wh, sizeof(wh));
+    f.write((const char*)im.px.data(), (std::streamsize)(im.px.size() * sizeof(float)));
+  };
+  // Preprocess: reference auto-exposure, then crop/rescale (pixel size from
+  // the pre-crop frame, per ResizingService).
+  applyAutoExposureParity(img, P);
+  float pixelSizeUm = (float)P.number("camera.film_format_mm") * 1000.0f / (float)std::max(img.w, img.h);
+  cropParity(img, P);
+  const float upscale = (float)P.number("io.upscale_factor");
+  if (upscale != 1.0f) {
+    if (!(upscale > 0.0f)) return false;
+    pixelSizeUm /= upscale;
+    resizeParity(img, upscale);
+  }
+  if (img.empty()) return false;
+  dbgMean("post-resize", img);
+
+  // Filming expose: raw -> exposure comp -> boost -> camera diffusion ->
+  // lens blur -> scatter/halation -> filming B/W factor -> log10.
+  {
+    const float comp = std::pow(2.0f, (float)P.number("camera.exposure_compensation_ev"));
+    parallelBlocks(img.h, [&](int y0, int y1) {
+      for (int y = y0; y < y1; ++y)
+        for (int x = 0; x < img.w; ++x) {
+          const size_t i = ((size_t)y * img.w + x) * 3;
+          const spektra::Vec3 raw = rt.filmRawFromProPhoto({img.px[i], img.px[i + 1], img.px[i + 2]});
+          img.px[i] = raw[0] * comp; img.px[i + 1] = raw[1] * comp; img.px[i + 2] = raw[2] * comp;
+        }
+    });
+  }
+  dbgMean("film raw", img);
+  if (dumpStageEnv) {
+    Image3 logRaw(img.w, img.h);
+    parallelBlocks(logRaw.h, [&](int y0, int y1) {
+      const size_t rowElems = (size_t)logRaw.w * 3;
+      for (size_t i = (size_t)y0 * rowElems; i < (size_t)y1 * rowElems; ++i)
+        logRaw.px[i] = std::log10(std::max(img.px[i], 0.0f) + 1e-10f);
+    });
+    dumpStage("film_raw_log", logRaw);
+  }
+  boostHighlights(img, (float)P.number("film_render.halation.boost_ev"),
+                  (float)P.number("film_render.halation.boost_range"),
+                  (float)P.number("film_render.halation.protect_ev"), 1.0f);
+  applyDiffusionParity(img, P, "camera.diffusion_filter", pixelSizeUm);
+  if (P.number("camera.lens_blur_um") > 0.0) {
+    const float sigPx = (float)P.number("camera.lens_blur_um") / pixelSizeUm;
+    if (sigPx > 0.0f) {
+      Image3 blurred(img.w, img.h);
+      float sig[3] = {sigPx, sigPx, sigPx};
+      gaussianFilter(img, blurred, sig);
+      img.px.swap(blurred.px);
+    }
+  }
+  applyHalationParity(img, pixelSizeUm, P);
+  {
+    const float ff = rt.filmingBwFactor();
+    if (ff != 1.0f) {
+      parallelBlocks(img.h, [&](int y0, int y1) {
+        const size_t rowElems = (size_t)img.w * 3;
+        for (size_t i = (size_t)y0 * rowElems; i < (size_t)y1 * rowElems; ++i) img.px[i] *= ff;
+      });
+    }
+    parallelBlocks(img.h, [&](int y0, int y1) {
+      const size_t rowElems = (size_t)img.w * 3;
+      for (size_t i = (size_t)y0 * rowElems; i < (size_t)y1 * rowElems; ++i)
+        img.px[i] = std::log10(std::max(img.px[i], 0.0f) + 1e-10f);
+    });
+  }
+  dumpStage("log_e_film", img);
+
+  // Filming develop: simple density -> DIR couplers -> grain.
+  const bool dirActive = P.boolean("film_render.dir_couplers.active");
+  const float gammaF = (float)P.number("film_render.density_curve_gamma");
+  const bool positive = rt.film.type == "positive";
+  std::vector<float> dirCurves0;
+  float dirM[9] = {};
+  float dirDmaxNorm[3] = {0, 0, 0};
+  if (dirActive) {
+    const auto gs = P.vec3("film_render.dir_couplers.gamma_samelayer_rgb");
+    // Interlayer gammas are (donor→A, donor→B) 2-vectors per reference schema.
+    auto pairOf = [&](const std::string& key) {
+      const auto v = P.vector(key);
+      if (v.size() != 2) throw std::invalid_argument(key + " must contain two components");
+      return v;
+    };
+    const auto gr = pairOf("film_render.dir_couplers.gamma_interlayer_r_to_gb");
+    const auto gg = pairOf("film_render.dir_couplers.gamma_interlayer_g_to_rb");
+    const auto gb = pairOf("film_render.dir_couplers.gamma_interlayer_b_to_rg");
+    const float same = (float)P.number("film_render.dir_couplers.inhibition_samelayer");
+    const float inter = (float)P.number("film_render.dir_couplers.inhibition_interlayer");
+    dirM[0] = gs[0] * same; dirM[4] = gs[1] * same; dirM[8] = gs[2] * same;
+    dirM[1] = gr[0] * inter; dirM[2] = gr[1] * inter;
+    dirM[3] = gg[0] * inter; dirM[5] = gg[1] * inter;
+    dirM[6] = gb[0] * inter; dirM[7] = gb[1] * inter;
+    const float amount = (float)P.number("film_render.dir_couplers.amount");
+    for (float& v : dirM) v *= amount;
+    const int n = static_cast<int>(rt.film.logExposureF.size());
+    for (int c = 0; c < 3; ++c) {
+      float mx = -std::numeric_limits<float>::infinity();
+      for (int i = 0; i < n; ++i) mx = std::max(mx, rt.normalizedFilmCurves[(size_t)i * 3 + c]);
+      dirDmaxNorm[c] = mx;
+    }
+    dirCurves0.resize(rt.normalizedFilmCurves.size());
+    for (int m = 0; m < 3; ++m) {
+      std::vector<float> xs(n), ys(n);
+      for (int i = 0; i < n; ++i) {
+        float silver[3];
+        for (int c = 0; c < 3; ++c) {
+          const float d = rt.normalizedFilmCurves[(size_t)i * 3 + c];
+          silver[c] = positive ? dirDmaxNorm[c] - d : d;
+        }
+        float corr = 0.0f;
+        for (int k = 0; k < 3; ++k) corr += silver[k] * dirM[k * 3 + m];
+        xs[i] = rt.film.logExposureF[i] - corr;
+        ys[i] = positive ? -rt.normalizedFilmCurves[(size_t)i * 3 + m] : rt.normalizedFilmCurves[(size_t)i * 3 + m];
+      }
+      for (int i = 0; i < n; ++i) {
+        const float v = interpClampParity(rt.film.logExposureF[i], xs, ys);
+        dirCurves0[(size_t)i * 3 + m] = positive ? -v : v;
+      }
+    }
+  }
+  Image3 logImg = img;  // log exposure after filming; img becomes density
+  {
+    // Initial density from normalized curves (develop_simple).
+    parallelBlocks(img.h, [&](int y0, int y1) {
+      for (int y = y0; y < y1; ++y)
+        for (int x = 0; x < img.w; ++x) {
+          const size_t i = ((size_t)y * img.w + x) * 3;
+          const auto d = rt.filmDensitySimple({logImg.px[i], logImg.px[i + 1], logImg.px[i + 2]});
+          img.px[i] = d[0]; img.px[i + 1] = d[1]; img.px[i + 2] = d[2];
+        }
+    });
+    if (dirActive) {
+      Image3 corr(img.w, img.h);
+      parallelBlocks(corr.h, [&](int y0, int y1) {
+        for (int y = y0; y < y1; ++y)
+          for (int x = 0; x < img.w; ++x) {
+            const size_t i = ((size_t)y * img.w + x) * 3;
+            float silver[3];
+            for (int c = 0; c < 3; ++c) silver[c] = positive ? dirDmaxNorm[c] - img.px[i + c] : img.px[i + c];
+            for (int m = 0; m < 3; ++m) {
+              float s = 0.0f;
+              for (int k = 0; k < 3; ++k) s += silver[k] * dirM[k * 3 + m];
+              corr.px[i + m] = s;
+            }
+          }
+      });
+      const float diffUm = (float)P.number("film_render.dir_couplers.diffusion_size_um");
+      if (diffUm > 0.0f) {
+        const float tailW = (float)P.number("film_render.dir_couplers.diffusion_tail_weight");
+        Image3 gBlur(img.w, img.h), eBlur(img.w, img.h);
+        float sigG[3] = {diffUm / pixelSizeUm, diffUm / pixelSizeUm, diffUm / pixelSizeUm};
+        gaussianFilter(corr, gBlur, sigG);
+        const float tailPx = (float)P.number("film_render.dir_couplers.diffusion_tail_um") / pixelSizeUm;
+        float sigE[3] = {tailPx, tailPx, tailPx};
+        exponentialFilter(corr, eBlur, sigE);
+        parallelBlocks(corr.h, [&](int y0, int y1) {
+          const size_t rowElems = (size_t)corr.w * 3;
+          for (size_t i = (size_t)y0 * rowElems; i < (size_t)y1 * rowElems; ++i)
+            corr.px[i] = (1.0f - tailW) * gBlur.px[i] + tailW * eBlur.px[i];
+        });
+      }
+      parallelBlocks(img.h, [&](int y0, int y1) {
+        for (int y = y0; y < y1; ++y)
+          for (int x = 0; x < img.w; ++x) {
+            const size_t i = ((size_t)y * img.w + x) * 3;
+            const spektra::Vec3 log0 = {logImg.px[i] - corr.px[i], logImg.px[i + 1] - corr.px[i + 1], logImg.px[i + 2] - corr.px[i + 2]};
+            const auto d = rt.film.densityAt(log0, gammaF, &dirCurves0);
+            img.px[i] = d[0]; img.px[i + 1] = d[1]; img.px[i + 2] = d[2];
+          }
+      });
+    }
+  }
+  // Grain with the reference absolute parameters (temp pack carrier for the
+  // existing validated particle-model port; multipliers are exactly 1).
+  {
+    dbgMean("pre-grain density", img);
+    dumpStage("cmy_film_develop", img);
+    Pack gp{};
+    gp.positive = positive;
+    gp.nLayersPts = (uint32_t)(rt.film.densityLayers.size() / 9);
+    float* F = gp.f;
+    F[53] = P.boolean("film_render.grain.active") ? 1.0f : 0.0f;
+    F[54] = P.boolean("film_render.grain.sublayers_active") ? 1.0f : 0.0f;
+    F[55] = (float)P.number("film_render.grain.particle_area_um2");
+    const auto ps = P.vec3("film_render.grain.particle_scale");
+    const auto psl = P.vec3("film_render.grain.particle_scale_layers");
+    const auto dmin = P.vec3("film_render.grain.density_min");
+    const auto uni = P.vec3("film_render.grain.uniformity");
+    const auto micro = P.vector("film_render.grain.micro_structure");
+    for (int c = 0; c < 3; ++c) {
+      F[56 + c] = ps[c]; F[59 + c] = psl[c]; F[62 + c] = dmin[c]; F[65 + c] = uni[c];
+    }
+    F[68] = (float)P.number("film_render.grain.blur");
+    F[69] = (float)P.number("film_render.grain.blur_dye_clouds_um");
+    F[70] = micro.size() > 0 ? micro[0] : 0.2f;
+    F[71] = micro.size() > 1 ? micro[1] : 30.0f;
+    const int n = static_cast<int>(rt.film.logExposureF.size());
+    std::vector<float> normCurves4((size_t)n * 4);
+    for (int i = 0; i < n; ++i) {
+      normCurves4[(size_t)i * 4] = rt.film.logExposureF[i];
+      for (int c = 0; c < 3; ++c) normCurves4[(size_t)i * 4 + 1 + c] = rt.normalizedFilmCurves[(size_t)i * 3 + c];
+    }
+    applyGrain(img, pixelSizeUm, gp, normCurves4, rt.film.densityLayers, positive, 1.0f, 1.0f);
+    if (dbgStages) {
+      const int nPts = (int)(rt.film.densityLayers.size() / 9);
+      float mx[3][3] = {};
+      for (int c = 0; c < 3; ++c)
+        for (int sl = 0; sl < 3; ++sl) {
+          float m = -1e30f;
+          for (int i = 0; i < nPts; ++i) m = std::max(m, rt.film.densityLayers[((size_t)i * 3 + sl) * 3 + c]);
+          mx[sl][c] = m;
+        }
+      std::fprintf(stderr, "[fc] parity grain nPts=%d layers=%zu L0=%g %g %g %g %g %g %g %g %g mx=%g %g %g\n",
+                   nPts, rt.film.densityLayers.size(),
+                   rt.film.densityLayers[0], rt.film.densityLayers[1], rt.film.densityLayers[2],
+                   rt.film.densityLayers[3], rt.film.densityLayers[4], rt.film.densityLayers[5],
+                   rt.film.densityLayers[6], rt.film.densityLayers[7], rt.film.densityLayers[8],
+                   mx[0][0], mx[1][0], mx[2][0]);
+    }
+    dbgMean("post-grain density", img);
+    dumpStage("cmy_film", img);
+  }
+
+  const bool scanFilm = P.boolean("io.scan_film");
+  Image3 cmyPrint;
+  if (!scanFilm) {
+    // Printing expose: enlarger LUT -> print exposure x B/W factor -> diffusion.
+    Image3 rawP(img.w, img.h);
+    const float mul = (float)P.number("enlarger.print_exposure") * rt.printingBwFactor();
+    parallelBlocks(img.h, [&](int y0, int y1) {
+      for (int y = y0; y < y1; ++y)
+        for (int x = 0; x < img.w; ++x) {
+          const size_t i = ((size_t)y * img.w + x) * 3;
+          const auto lr = rt.printLogRawFromFilmCmy({img.px[i], img.px[i + 1], img.px[i + 2]});
+          for (int c = 0; c < 3; ++c) rawP.px[i + c] = std::pow(10.0f, lr[c]) * mul;
+        }
+    });
+    applyDiffusionParity(rawP, P, "enlarger.diffusion_filter", pixelSizeUm);
+    dbgMean("print raw", rawP);
+    {
+      Image3 logP(rawP.w, rawP.h);
+      parallelBlocks(logP.h, [&](int y0, int y1) {
+        const size_t rowElems = (size_t)logP.w * 3;
+        for (size_t i = (size_t)y0 * rowElems; i < (size_t)y1 * rowElems; ++i)
+          logP.px[i] = std::log10(std::max(rawP.px[i], 0.0f) + 1e-10f);
+      });
+      dumpStage("log_e_print", logP);
+    }
+    cmyPrint = Image3(img.w, img.h);
+    parallelBlocks(cmyPrint.h, [&](int y0, int y1) {
+      for (int y = y0; y < y1; ++y)
+        for (int x = 0; x < img.w; ++x) {
+          const size_t i = ((size_t)y * img.w + x) * 3;
+          const spektra::Vec3 lr = {std::log10(std::max(rawP.px[i], 0.0f) + 1e-10f),
+                                    std::log10(std::max(rawP.px[i + 1], 0.0f) + 1e-10f),
+                                    std::log10(std::max(rawP.px[i + 2], 0.0f) + 1e-10f)};
+          const auto d = rt.printCmyFromLogRaw(lr);
+          cmyPrint.px[i] = d[0]; cmyPrint.px[i + 1] = d[1]; cmyPrint.px[i + 2] = d[2];
+        }
+    });
+    dumpStage("cmy_print", cmyPrint);
+  } else {
+    cmyPrint = img;
+  }
+
+  // Scanning: density -> XYZ -> B/W correction -> print glare -> RGB ->
+  // output gamut compression. Scanner blur/unsharp run after (below).
+  std::vector<float> glarePlane;
+  const bool doGlare = !scanFilm && P.boolean("print_render.glare.active") &&
+                       P.number("print_render.glare.percent") > 0.0;
+  if (doGlare) {
+    const double amount = P.number("print_render.glare.percent");
+    const double roughness = P.number("print_render.glare.roughness");
+    const double sigma2 = std::log(1.0 + roughness * roughness);
+    const double sigma = std::sqrt(sigma2);
+    const double mu = std::log(amount) - sigma2 / 2.0;
+    Image3 gImg(img.w, img.h);
+    parallelBlocks(img.h, [&](int y0, int y1) {
+      for (int y = y0; y < y1; ++y)
+        for (int x = 0; x < img.w; ++x) {
+          const size_t pix = (size_t)y * img.w + x;
+          uint64_t z = 0x9E3779B97F4A7C15ULL * (uint64_t)(pix + 1) + 0x51ED270BULL;
+          z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;
+          z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL;
+          z ^= z >> 31;
+          uint64_t st = z;
+          auto uni = [&]() {
+            st = st * 6364136223846793005ULL + 1442695040888963407ULL;
+            return (float)(((st >> 32) & 0xffffffULL) / 16777216.0);
+          };
+          const float u1 = std::max(uni(), 1e-12f), u2 = uni();
+          const float zn = std::sqrt(-2.0f * std::log(u1)) * std::cos(6.283185307f * u2);
+          const float v = (float)std::exp(mu + sigma * zn);
+          const size_t i = pix * 3;
+          gImg.px[i] = v; gImg.px[i + 1] = v; gImg.px[i + 2] = v;
+        }
+    });
+    const float blurPx = (float)P.number("print_render.glare.blur");
+    if (blurPx > 0.0f) {
+      Image3 blurred(img.w, img.h);
+      float sig[3] = {blurPx, blurPx, blurPx};
+      gaussianFilter(gImg, blurred, sig);
+      glarePlane = blurred.px;
+    } else {
+      glarePlane = gImg.px;
+    }
+    for (float& v : glarePlane) v /= 100.0f;
+  }
+  const spektra::Vec3 illumXyz = rt.scanIlluminantXyz();
+  Image3 rgbOut(img.w, img.h);
+  parallelBlocks(rgbOut.h, [&](int y0, int y1) {
+    for (int y = y0; y < y1; ++y)
+      for (int x = 0; x < img.w; ++x) {
+        const size_t i = ((size_t)y * img.w + x) * 3;
+        const auto lxyz = rt.scanLogXyzFromCmy({cmyPrint.px[i], cmyPrint.px[i + 1], cmyPrint.px[i + 2]});
+        spektra::Vec3 xyz = {std::pow(10.0f, lxyz[0]), std::pow(10.0f, lxyz[1]), std::pow(10.0f, lxyz[2])};
+        xyz = rt.applyScannerBwXyz(xyz);
+        if (doGlare) {
+          const float a = glarePlane[i];
+          for (int c = 0; c < 3; ++c) xyz[c] += a * illumXyz[c];
+        }
+        spektra::Vec3 rgb = rt.outputRgbFromScanXyz(xyz);
+        rgb = rt.outputGamutCompress(rgb);
+        rgbOut.px[i] = rgb[0]; rgbOut.px[i + 1] = rgb[1]; rgbOut.px[i + 2] = rgb[2];
+      }
+  });
+  const float scannerBlurPx = (float)P.number("scanner.lens_blur");
+  if (scannerBlurPx > 0.0f) {
+    Image3 blurred(rgbOut.w, rgbOut.h);
+    float sig[3] = {scannerBlurPx, scannerBlurPx, scannerBlurPx};
+    gaussianFilter(rgbOut, blurred, sig);
+    rgbOut.px.swap(blurred.px);
+  }
+  {
+    const auto um = P.vector("scanner.unsharp_mask");
+    if (um.size() >= 2 && um[0] > 0.0f && um[1] > 0.0f) {
+      Image3 sharp(rgbOut.w, rgbOut.h);
+      unsharpMask(rgbOut, sharp, um[0], um[1]);
+      rgbOut.px.swap(sharp.px);
+    }
+  }
+  img.w = rgbOut.w;
+  img.h = rgbOut.h;
+  img.px.swap(rgbOut.px);
+  dbgMean("output linear", img);
+  dumpStage("out_linear", img);
+  return true;
+}
+
+// Returns: 1 parity ready, 0 assets absent (legacy fallback), -1 present but invalid.
+int tryLoadParityRuntime(const std::string& packDir, const EngineParams& prm,
+                         std::unique_ptr<spektra::Runtime>& out, std::string& error) {
+  if (!prm.useSpektraParity) return 0;
+  const std::string corePath = prm.spektraCoreDir + "/spectral_core.bin";
+  const std::string profilePath = packDir + "/spectral.bin";
+  const std::string defaultsPath = packDir + "/defaults.kv";
+  if (!fileExistsNative(corePath) || !fileExistsNative(profilePath) || !fileExistsNative(defaultsPath)) return 0;
+  auto core = loadSpektraCoreCached(corePath);
+  if (!core) { error = "failed to load spectral core " + corePath; return -1; }
+  spektra::SpectralProfile film, paper;
+  if (!spektra::loadProfiles(profilePath, film, paper, error)) return -1;
+  spektra::ParamSet params;
+  if (!spektra::loadParamSet(defaultsPath, prm.spektraOverrides, params, error)) return -1;
+  applyLegacyMappings(params, prm, prm.spektraOverrides);
+  auto rt = std::make_unique<spektra::Runtime>();
+  if (!rt->init(*core, std::move(film), std::move(paper), params, error)) return -1;
+  out = std::move(rt);
+  return 1;
 }
 
 // --- Scene-HDR placement (restored beta.58 S1 from beta.41, adapted) ---
@@ -890,6 +1854,8 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
     return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
   };
   const bool digitalSim = (prm.engineMode == 1);
+  std::unique_ptr<spektra::Runtime> parityRt;
+  bool parityActive = false;
   std::shared_ptr<const Pack> packPtr;
   std::shared_ptr<const SimPack> simPtr;
   if (!neutral) {
@@ -906,6 +1872,20 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
   const Pack& pack = packPtr ? *packPtr : kEmptyPack;
   const SimPack& simPackRef = simPtr ? *simPtr : kEmptySim;
   msPack = msSince(tDev0);
+
+  // Spektrafilm parity runtime (Mode A): present-assets packs run the pinned
+  // reference pipeline; missing spectral assets fall back to the legacy baked
+  // path, present-but-invalid assets fail honestly.
+  if (!neutral && !digitalSim && prm.useSpektraParity) {
+    std::string parityError;
+    const int parityRc = tryLoadParityRuntime(packDir, prm, parityRt, parityError);
+    if (parityRc < 0) {
+      std::fprintf(stderr, "filmcamera_engine: Spektrafilm parity load failed: %s\n", parityError.c_str());
+      return -1;
+    }
+    parityActive = parityRc > 0;
+    if (parityActive && dbg) std::fprintf(stderr, "[fc] spektra parity active for %s\n", packDir.c_str());
+  }
 
   const auto tDecode0 = std::chrono::steady_clock::now();
   // beta.64: Mode B requests the Stage 6a noise measurement in decode (and
@@ -973,6 +1953,17 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
     const size_t rowElems = (size_t)img.w * 3;
     for (size_t i = (size_t)y0 * rowElems; i < (size_t)y1 * rowElems; ++i) img.px[i] *= aeScale;
   });
+  if (parityActive && std::getenv("FC_DUMP")) {
+    // Verification hook: dump the exact ProPhoto-linear parity input so the
+    // pinned Python pipeline can run on the identical pixels (gold-standard
+    // parity check; not used in production).
+    std::ofstream dump(std::getenv("FC_DUMP"), std::ios::binary);
+    if (dump) {
+      const int32_t wh[2] = {img.w, img.h};
+      dump.write((const char*)wh, sizeof(wh));
+      dump.write((const char*)img.px.data(), (std::streamsize)(img.px.size() * sizeof(float)));
+    }
+  }
   const float filmScale = std::pow(2.f, prm.filmEv);
   float starWhiteScale = 1.0f;
   bool filmScaleApplied = false;
@@ -981,7 +1972,7 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
   // untouched. Runs after aeScale restore, before filmScale (fused). For Path N
   // calibMul is the relative print factor; positive Path P uses filmCurves0/
   // LUT-C calibration with no print factor (calibMul=1).
-  if (!neutral && !digitalSim && prm.autoPrintExposure) {
+  if (!neutral && !digitalSim && !parityActive && prm.autoPrintExposure) {
     const float pf0Cal = printFactorAt(pack, 0.f);
     const float calibMul = pack.positive
         ? 1.f
@@ -992,7 +1983,7 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
     msHdr = msSince(tHdr0);
     stageMean("scene HDR balance", img);
   }
-  if (!digitalSim && !filmScaleApplied && filmScale != 1.0f) {  // Mode B applies filmEv once in its exposure scale below
+  if (!digitalSim && !parityActive && !filmScaleApplied && filmScale != 1.0f) {  // Mode B applies filmEv once in its exposure scale below; parity folds EV into camera.exposure_compensation_ev
     parallelBlocks(img.h, [&](int y0, int y1) {
       const size_t rowElems = (size_t)img.w * 3;
       for (size_t i = (size_t)y0 * rowElems; i < (size_t)y1 * rowElems; ++i) img.px[i] *= filmScale;
@@ -1000,7 +1991,7 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
   }
 
   // Camera lens blur (scene-linear, before filming): gaussian sigma from µm.
-  if (prm.lensBlurUm > 0.f) {
+  if (!parityActive && prm.lensBlurUm > 0.f) {
     float sigPx = prm.lensBlurUm / pixelSizeUm;
     if (sigPx > 0.05f) {
       Image3 blurred(img.w, img.h);
@@ -1722,7 +2713,14 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
     stageMean("digital sim", img);
     progress(0.90f);
   } else if (!neutral) {
-
+  if (parityActive) {
+    if (!developSpektraParity(img, *parityRt)) {
+      std::fprintf(stderr, "filmcamera_engine: Spektrafilm parity develop failed\n");
+      return -1;
+    }
+    stageMean("spektra parity", img);
+    progress(0.90f);
+  } else {
   // LUT-A: log10 axes -> linear layer raw
   float logLo[3] = {pack.f[0], pack.f[0], pack.f[0]};
   float logHi[3] = {pack.f[1], pack.f[1], pack.f[1]};
@@ -2239,7 +3237,8 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
     });
   }
   progress(0.90f);
-  }
+  }  // legacy Mode A path
+  }  // parityActive dispatch
   const auto tEnc0 = std::chrono::steady_clock::now();
   Mat3 toGamut = (prm.gamut == 1) ? proPhotoToP3() : proPhotoToSrgb();
   const int ow = img.w;
@@ -2260,10 +3259,25 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
       int qi = (int)std::floor(q);
       return (uint8_t)std::clamp(qi, 0, 255);
     };
+    auto quantizeEnc = [&](float enc, float ign) -> uint8_t {
+      float q = enc * 255.f + ign;
+      int qi = (int)std::floor(q);
+      return (uint8_t)std::clamp(qi, 0, 255);
+    };
     for (int y = y0; y < y1; ++y)
       for (int x = 0; x < ow; ++x) {
         const size_t i = ((size_t)y * img.w + x) * 3;
         std::array<float, 3> in{img.px[i], img.px[i + 1], img.px[i + 2]};
+        if (parityActive) {
+          // Parity image is already output-space linear RGB (post gamut
+          // compression); apply only the reference CCTF + dither quantize.
+          const auto enc = parityRt->outputCctfEncode({in[0], in[1], in[2]});
+          const size_t o3 = ((size_t)y * ow + x) * 3;
+          bytes[o3] = quantizeEnc(enc[0], ignDither(x, y));
+          bytes[o3 + 1] = quantizeEnc(enc[1], ignDither(y, x));
+          bytes[o3 + 2] = quantizeEnc(enc[2], ignDither(2 * x + y, x + 2 * y));
+          continue;
+        }
         auto o = matVec(toGamut, in);
         // Hue-preserving soft gamut fit (restored beta.25 fix): blend toward
         // luminance just enough to fit [0,1] instead of clipping channels

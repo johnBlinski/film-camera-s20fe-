@@ -81,6 +81,15 @@ struct EngineParams {
   /** User-imported Fujifilm .cube dir (beta.62, app-private; "" = none). Set
    *  from filesDir by JNI. Only consulted in Digital Sim mode. */
   std::string importedLutDir;
+  /** Spektrafilm develop-parity overrides ("path=value" lines, diff vs the
+   *  pack's reference defaults.kv). Empty = pure pinned-reference defaults
+   *  for the selected film+paper (plus legacy capture mappings in engine). */
+  std::string spektraOverrides;
+  /** filesDir/spektra (shared spectral_core.bin). Set from filesDir by JNI. */
+  std::string spektraCoreDir;
+  /** Use the native Spektrafilm parity runtime for Mode A when spectral
+   *  assets are present in the pack (JNI sets this for engineMode 0). */
+  bool useSpektraParity = false;
 };
 
 // Returns 0 ok; -1 pack missing/corrupt; -2 bad args; -4 DNG develop failed; -5 IO failed.

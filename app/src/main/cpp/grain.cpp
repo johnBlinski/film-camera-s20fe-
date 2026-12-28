@@ -332,6 +332,10 @@ void applyGrain(Image3& cmy, float pixelSizeUm, const Pack& pack,
   float pixelArea = pixelSizeUm * pixelSizeUm;
   Image3 out(w, h);
   std::vector<float> dens(npix), grainPlane(npix);
+  const bool grainDbg = std::getenv("FC_DEBUG") != nullptr;
+  if (grainDbg)
+    std::fprintf(stderr, "[fc] grainSub n=%d nPts=%d pixelArea=%.2f dmaxT=%.3f\n", n, nPts,
+                 pixelArea, maxTotal[0]);
   for (int c = 0; c < 3; ++c) {
     for (int sl = 0; sl < 3; ++sl) {
       float frac = maxTotal[c] > 0 ? maxLayers[sl][c] / maxTotal[c] : 0.f;
@@ -339,6 +343,9 @@ void applyGrain(Image3& cmy, float pixelSizeUm, const Pack& pack,
       float dmaxLayer = maxLayers[sl][c] + dminLayer;
       float areaLayer = F[55] * F[56 + c] * F[59 + sl] * grainAreaScale;
       float nPpp = areaLayer > 0 ? pixelArea * frac / areaLayer / grainScale : 0.f;
+      if (grainDbg && c == 0 && sl == 0)
+        std::fprintf(stderr, "[fc] grainSub c0s0 F55=%.4f F56=%.4f F59=%.4f grainAreaScale=%.4f frac=%.4f dmaxLayer=%.4f nPpp=%.2f\n",
+                     F[55], F[56], F[59], grainAreaScale, frac, dmaxLayer, nPpp);
       if (nPpp <= 0.f || dmaxLayer <= 0.f) continue;
       // layer density plane = interp(density_cmy + dminLayer mapped through curves)
       // Reference: interp_density_cmy_layers FIRST (on density without dmin),

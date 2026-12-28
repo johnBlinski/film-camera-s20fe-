@@ -127,6 +127,9 @@ data class EngineParams(
     val wbShiftB: Float = 1f,
     /** Clarity steps offset (beta.82 T7; decoupled from unsharpScale). */
     val claritySteps: Float = 0f,
+    /** Spektrafilm develop-parity overrides ("path=value" lines vs the pack's
+     *  reference defaults.kv). Empty = pure pinned-reference defaults. Mode A only. */
+    val spektraOverrides: String = "",
 )
 
 data class DevelopRequest(

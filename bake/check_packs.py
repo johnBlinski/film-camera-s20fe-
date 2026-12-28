@@ -7,6 +7,7 @@ packs are missing entirely. Profile ids are read from Film.kt so a newly added
 stock is covered automatically."""
 from __future__ import annotations
 
+import json
 import re
 import sys
 from pathlib import Path
@@ -15,6 +16,7 @@ ROOT = Path(__file__).resolve().parent.parent
 UNIVERSAL = [
     "pack.bin", "pack.sha256", "lut_a.f16", "film_curves.f32",
     "film_curves0.f32", "film_layers.f32", "scalars.json", "wires.json",
+    "spectral.bin", "defaults.kv",
 ]
 
 
@@ -63,10 +65,29 @@ def main() -> int:
             print(f"  {m}", file=sys.stderr)
         return 1
     print(f"check_packs: all {len(expected)} film packs complete ({len(profile_ids)} films + {len(alt_packs)} alt-paper)")
+    # Shared develop-parity manifest + spectral core. Keep this independent of
+    # the packs cache: a stale cache must never silently drop the new runtime.
+    shared = ROOT / "app/src/main/assets/spektra"
+    for name in ("develop_manifest.json", "spectral_core.bin"):
+        f = shared / name
+        if not f.exists() or f.stat().st_size == 0:
+            print(f"check_packs: MISSING shared Spektrafilm asset {f}", file=sys.stderr)
+            return 1
+    manifest = json.loads((shared / "develop_manifest.json").read_text(encoding="utf-8"))
+    if (len(manifest.get("films", [])) != 20 or len(manifest.get("papers", [])) != 8
+            or len(manifest.get("parameters", [])) != 111):
+        print("check_packs: stale/invalid Spektrafilm develop manifest "
+              f"(films={len(manifest.get('films', []))} papers={len(manifest.get('papers', []))} "
+              f"parameters={len(manifest.get('parameters', []))}; expected 20/8/111)", file=sys.stderr)
+        return 1
     # Digital-sim packs (beta.61): same 18 profile ids, sim file set + exact LUT size.
     SIM_UNIVERSAL = ["sim_lut.f16", "sim.bin", "scalars.json", "PROVENANCE.txt", "pack.sha256"]
     sim_missing = []
-    for pid in profile_ids:
+    # Physics and Digital lineups are independent: new physics-only stocks (e.g.
+    # Portra 800 +1/+2) must not silently require a nonexistent Digital recipe.
+    sim_sources = json.loads((ROOT / "bake/sim_sources.json").read_text(encoding="utf-8"))
+    sim_profile_ids = [pid for pid in profile_ids if pid in sim_sources]
+    for pid in sim_profile_ids:
         d = ROOT / "app/src/main/assets/packs_sim" / pid
         for name in SIM_UNIVERSAL:
             f = d / name
@@ -90,7 +111,8 @@ def main() -> int:
         for m in sim_missing:
             print(f"  {m}", file=sys.stderr)
         return 1
-    print(f"check_packs: all {len(profile_ids)} digital-sim packs complete")
+    print(f"check_packs: all {len(sim_profile_ids)} digital-sim packs complete "
+          f"({len(profile_ids) - len(sim_profile_ids)} physics-only stocks correctly skipped)")
     return 0
 
 

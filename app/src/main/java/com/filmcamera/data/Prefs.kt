@@ -301,6 +301,8 @@ object Prefs {
         val png16: Boolean = false,
         /** Dual-engine mode name (beta.61; legacy records default SPEKTRAFILM). */
         val engineMode: String = "SPEKTRAFILM",
+        /** Spektrafilm parity overrides ("path=value" diff lines; "" = reference defaults). */
+        val spektraOverrides: String = "",
     )
 
     /** Saved re-develop sheet state for one photo (so re-opening shows what produced it). */
@@ -346,6 +348,8 @@ object Prefs {
         val engineMode: String = "SPEKTRAFILM",
         /** Fuji DR mode chosen for this photo (beta.82 T2): 0/200/400/-1 auto. */
         val drMode: Int = 0,
+        /** Spektrafilm parity overrides ("path=value" diff lines; "" = reference defaults). */
+        val spektraOverrides: String = "",
     )
 
     private const val REDEVELOP_STATE_PREFIX = "redevelop_state:"
@@ -376,6 +380,7 @@ object Prefs {
             put("engineMode", s.engineMode)
             put("drMode", s.drMode)
             put("claritySteps", s.claritySteps.toDouble())
+            put("spektraOverrides", s.spektraOverrides)
         }
         prefs(context).edit().putString(REDEVELOP_STATE_PREFIX + photoUri, o.toString()).commit()
     }
@@ -428,6 +433,7 @@ object Prefs {
             drMode = o.optInt("drMode", 0),
             claritySteps = if (o.has("claritySteps")) o.optDouble("claritySteps", 0.0).toFloat()
                 else (o.optDouble("unsharpScale", 1.0).toFloat() - 1f) * 5f,
+            spektraOverrides = o.optString("spektraOverrides", ""),
         )
     }
 
@@ -495,6 +501,7 @@ object Prefs {
                 targetUri = o.optString("targetUri", ""),
                 png16 = o.optBoolean("png16", false),
                 engineMode = o.optString("engineMode", "SPEKTRAFILM"),
+                spektraOverrides = o.optString("spektraOverrides", ""),
             )
         }
         return out.filter { it.dngPath.isNotEmpty() && it.filmProfileId.isNotEmpty() }
@@ -536,6 +543,7 @@ object Prefs {
                 put("starFilterType", job.starFilterType.coerceIn(0, 3))
                 put("paperProfileId", job.paperProfileId)
                 put("targetUri", job.targetUri); put("png16", job.png16); put("engineMode", job.engineMode)
+                put("spektraOverrides", job.spektraOverrides)
             }
         )
         sp.edit().putString(FAILED_KEY, kept.toString()).commit()

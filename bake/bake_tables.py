@@ -283,19 +283,6 @@ def main() -> int:
     log_e = run_tap(pipeline, 10 ** grid, "rgb_in", "log_e_film")
     (10 ** log_e).reshape(args.res_a, args.res_a, args.res_a, 3).astype("<f2").tofile(outdir / "lut_a.f16")
 
-    # Experimental per-stock color balance for Pro 400H (owner-approved):
-    # the baked spektrafilm curve reads yellow; scale the film-layer LUT-A
-    # channels to push the result toward the green/cyan signature of real
-    # Pro 400H. Isolated to this stock; all others are byte-identical.
-    if args.film == "fujifilm_pro_400h":
-        _p = outdir / "lut_a.f16"
-        _a = np.fromfile(_p, dtype=np.float16).astype(np.float32).reshape(-1, 3).copy()
-        _a[:, 0] *= 0.9
-        _a[:, 1] *= 1.0
-        _a[:, 2] *= 1.1
-        _a = np.clip(_a, 0.0, 10.0).astype(np.float16)
-        _a.tofile(_p)
-
     wires = {
         "reference_commit": REF_COMMIT,
         "film": args.film, "print": (None if args.positive else args.print_id),
@@ -361,16 +348,9 @@ def main() -> int:
     _p.io.scan_film = args.positive
     _p = _digest(_p)
     h, g = _p.film_render.halation, _p.film_render.grain
-    # post-beta.83 local (owner directive): Kodak Gold 200 halation strengths
-    # overridden to the v2 triangulated coefficients -- ENS 500T measured
-    # coeff_R 0.139 x filmlabpro Gold/500T published intensity ratio
-    # (0.10/0.08) = 0.174, gains (1, 0.20, 0.05) from the filmlabpro Gold
-    # tint -- so Mode A and Mode B Gold defaults (halationScale 1.0) carry
-    # the same halation amount. Deviates from the pinned spektrafilm
-    # weak-AH preset (0.08/0.02/0.0) by owner instruction; every other
-    # stock unchanged. Sigma/bounces stay preset. See docs/VERIFY.md.
-    if args.film == "kodak_gold_200":
-        h.halation_strength = (0.174, 0.0348, 0.0087)
+    # Develop-parity: low-level stock values are exactly the pinned reference
+    # digest (including its use/antihalation presets and DIR stock overrides).
+    # No app-specific per-stock gain, gamma or halation overrides are applied.
     scalars = {
         "note": "Runtime-applied scalars (NOT baked). B/W corrections ON (our DECISION, spec §8.4/§8.1-P); boost uses frame max.",
         "density_curve_gamma": float(_p.film_render.density_curve_gamma),
@@ -416,6 +396,13 @@ def main() -> int:
     }
     (outdir / "wires.json").write_text(json.dumps(wires, indent=2))
     (outdir / "scalars.json").write_text(json.dumps(scalars, indent=2))
+    # Small spectral profiles + exact reference GUI defaults used by the
+    # develop-parity runtime. These are not LUT-creator artifacts: they are the
+    # pinned profile arrays needed to rebuild the reference's own 17^3 runtime
+    # enlarger/scanner LUTs when a spectral control changes.
+    from spektra_export import write_defaults, write_profile
+    write_profile(outdir / "spectral.bin", args.film, args.print_id)
+    write_defaults(outdir / "defaults.kv", args.film, args.print_id)
     write_pack_bin(outdir, args, wires, scalars)
 
     hh = hashlib.sha256()

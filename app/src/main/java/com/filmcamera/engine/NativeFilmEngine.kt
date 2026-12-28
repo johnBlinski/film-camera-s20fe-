@@ -87,6 +87,7 @@ class NativeFilmEngine(private val appContext: Context) : FilmEngine {
         wbShiftR: Float,
         wbShiftB: Float,
         claritySteps: Float,
+        spektraOverrides: String,
     ): Int
 
     private fun ensurePack(profileId: String, mode: EngineMode = EngineMode.SPEKTRAFILM): File? {
@@ -102,6 +103,7 @@ class NativeFilmEngine(private val appContext: Context) : FilmEngine {
         ) else listOf(
             "pack.bin", "pack.sha256", "lut_a.f16", "film_curves.f32",
             "film_curves0.f32", "film_layers.f32", "scalars.json", "wires.json",
+            "spectral.bin", "defaults.kv",
         )
         val complete = required.all { f -> File(dest, f).let { it.exists() && it.length() > 0L } }
         val localHash = if (marker.exists()) runCatching { marker.readText().trim() }.getOrNull() else null
@@ -130,6 +132,29 @@ class NativeFilmEngine(private val appContext: Context) : FilmEngine {
         return dest
     }
 
+    /** Copy the shared Spektrafilm spectral core to app-private storage when
+     *  missing/stale (size-checked; atomic rename, marker-free simple asset). */
+    private fun ensureSpektraCore() {
+        val names = listOf("spectral_core.bin", "develop_manifest.json")
+        val destDir = File(appContext.filesDir, "spektra")
+        destDir.mkdirs()
+        for (name in names) {
+            val dest = File(destDir, name)
+            val assetSize = runCatching {
+                appContext.assets.open("spektra/$name").use { it.available().toLong() }
+            }.getOrNull() ?: continue
+            if (dest.exists() && dest.length() == assetSize && assetSize > 0L) continue
+            val tmp = File(destDir, "$name.new")
+            runCatching {
+                appContext.assets.open("spektra/$name").use { input ->
+                    tmp.outputStream().use { input.copyTo(it) }
+                }
+                if (dest.exists()) dest.delete()
+                tmp.renameTo(dest)
+            }
+        }
+    }
+
     fun packHashFor(profileId: String, mode: EngineMode = EngineMode.SPEKTRAFILM): String = runCatching {
         val root = if (mode == EngineMode.DIGITAL_SIM) "packs_sim" else "packs"
         appContext.assets.open("$root/$profileId/pack.sha256").bufferedReader().readText().trim()
@@ -148,6 +173,7 @@ class NativeFilmEngine(private val appContext: Context) : FilmEngine {
             ?: request.params.film.profileId
         val packDir = ensurePack(packId, request.params.engineMode)
             ?: throw EngineNotBakedException("no baked tables for $packId — run bake (see CI)")
+        if (!simMode) ensureSpektraCore()
         _progress.value = 0f
         val t0 = System.nanoTime()
         val rc = withContext(Dispatchers.Default) {
@@ -208,6 +234,7 @@ class NativeFilmEngine(private val appContext: Context) : FilmEngine {
                 fin(request.params.wbShiftR, 1f).coerceIn(0.25f, 4f),
                 fin(request.params.wbShiftB, 1f).coerceIn(0.25f, 4f),
                 fin(request.params.claritySteps, 0f).coerceIn(-5f, 5f),
+                request.params.spektraOverrides,
             )
         }
         if (rc == -1) throw EngineNotBakedException("pack missing/corrupt for $packId (rc=$rc)")
@@ -238,7 +265,7 @@ class NativeFilmEngine(private val appContext: Context) : FilmEngine {
                 1f, 1f, 1f, 1f, 0f, 0f, false, false, 0.98f, 0.01f, 1f, 0.03f, 0.7f, 0.5f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0, 1f, 0f,
                 STAR_FILTER_OFF,
                 EngineMode.SPEKTRAFILM.ordinal,
-                0, 0f, 1f, 1f, 0f,
+                0, 0f, 1f, 1f, 0f, "",
             )
             }
         } catch (e: Throwable) {

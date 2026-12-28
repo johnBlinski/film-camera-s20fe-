@@ -29,33 +29,19 @@ enum class Film(
      *  a film stock - spektrafilm has no such profile. Physics label stays the
      *  real baked stock (Provia 100F); Digital lineup shows the recipe name. */
     val simLabel: String? = null,
-    /** Per-stock default halation amount multiplier (research: spektrafilm
-     *  still/weak preset stocks bake 5.3x the strong-preset halation of every
-     *  other stock; 0.5 derates that tier to a still-visible 2.7x, strong
-     *  stocks keep the reference 1.0). Applied at capture enqueue and as the
-     *  re-develop sheet initial value when no saved state exists. */
-    val halationScaleDefault: Float = 1f,  // beta.60: universal reference 1.0 (per-film derates removed; packs cook their own halation)
+    /** Physics default multiplier. 1.0 = the pinned spektrafilm digest;
+     *  stock differences live in the packed low-level profile values. */
+    val halationScaleDefault: Float = 1f,
     /** Digital-mode (Mode B) halation default override; null = derive from
      *  halationScaleDefault (0 -> 0, else 1.0). GOLD_200 sets 2.0 (owner:
      *  Mode B form at 1.0 reads weak next to Mode A 3.0; Mode A default
      *  halationScaleDefault stays untouched). See VERIFY.md halation v6. */
     val digitalHalationScaleDefault: Float? = null,
-    /** Per-stock default grain amount, from published real-film granularity
-     *  (Kodak Print Grain Index / RMS: Ektar <25 finest, Portra 160 RMS 8.7,
-     *  Portra 400 RMS 11.3, Gold 200 PGI 44 crunchier than Portra 400,
-     *  Kodachrome/Provia/Ektachrome RMS 8-10 extremely fine, X-Tra 400 visibly
-     *  grainy for 400). 0.5 = previous universal interim default. */
-    val grainScaleDefault: Float = 1.0f,  // restored 0.5 -> 1.0 reference pack level after ablation (post-beta.87: shadow texture at 0.5 measured flat vs reference grain bands; at 1.0 bands rise modestly with no shadow-noise blowup on Raw1/Raw3/Raw5). Slider still per-photo, saved states respected.
-    /** Per-stock default grain particle size multiplier (real granularity:
-     *  finest emulsions Ektar/Kodachrome/Provia/Ektachrome <1, crunchy
-     *  consumer stocks Gold/X-Tra >1). 1 = pack particle size. */
-    val grainSizeDefault: Float = 1.0f,  // beta.90 five-DNG regression: size 3 gives 9x particle area and 7-11x flat-patch chroma residuals; restore pack particle size
-    /** Print gamma default (paper-curve morph, Path N). Universal 1.0: the
-     *  reference print morph is inactive by default and negative slopes are
-     *  near-equal across stocks (already baked); per-film values were tried
-     *  in beta.44 and reverted in beta.47 as unsourced. Field retained so the
-     *  sheet/worker wiring stays uniform. */
-    val printGammaDefault: Float = 1.0f,  // pinned reference print morph inactive; beta.90 gamma 1.15 yellowed foliage and invalidated placement calibration
+    /** Grain amount/size defaults: 1.0 = reference grain parameters. */
+    val grainScaleDefault: Float = 1.0f,
+    val grainSizeDefault: Float = 1.0f,
+    /** Reference print-curve morph is inactive by default; all gamma factors 1.0. */
+    val printGammaDefault: Float = 1.0f,
     /** Experimental per-channel print-gamma defaults. Only set for stocks with a
      *  verified signature correction; defaults are identity (1.0) for all others. */
     val printGammaRDefault: Float = 1.0f,
@@ -94,42 +80,29 @@ enum class Film(
         iso = 400,
         accentArgb = 0xFFE8A87CL,
         path = FilmPath.NEGATIVE_PRINT,
-        grainScaleDefault = 0.4f,
+        grainScaleDefault = 1.0f,
         grainSizeDefault = 1.0f,
-        printGammaDefault = 0.96f,
-        scatterScaleDefault = 1.25f,
+        printGammaDefault = 1.0f,
+        scatterScaleDefault = 1.0f,
         halationScaleDefault = 1.0f,
     ),
     GOLD_200(
         profileId = "kodak_gold_200",
-        paperProfileId = "kodak_endura_premier",  // owner request: harder Premier shoulder as default
+        paperProfileId = "kodak_portra_endura",  // pinned spektrafilm info.target_print
         label = "Gold 200",
         iso = 200,
         accentArgb = 0xFFF2B134L,
         path = FilmPath.NEGATIVE_PRINT,
-        altPaperProfileId = "kodak_portra_endura",  // softer Portra Endura kept as re-develop alt
-        // beta.77: hidden in Digital (owner lineup = Portra/Superia/Classic);
-        // beta.74 warp10 pack retired for this slot (rebaked from film-lab LUT below);
-        // legacy saved Mode B states re-develop with the new core.
-        // post-beta.83 (local): restored to Digital with PoLUT datasheet-cascade
-        // cube core (TomPoczos/PoLUT Gold200_Classic_Normal @8172157, GPL-3.0;
-        // owner directive: online extraction as reference, Mode A explicitly
-        // NOT the reference; shipped grid vs PoLUT cascade dE00 mean 0.19).
-        // post-beta.83 local (owner: autoshot-first app, JPEG used as-is):
-        // Mode A default halation scale 3.0x the calibrated pack coefficient
-        // (0.174) -- at 1.0x the renormalized Mode A form measured ~half
-        // Mode B v2's encoded edge effect (Raw1 max +59 vs +125 codes),
-        // reading weak for a no-edit workflow; 2.0x approved, then owner
-        // raised to 3.0x after direct A/B renders (Raw1 edge max +98 codes,
-        // Raw4 overcast unchanged). Mode B default stays 1.0x (v2 engine
-        // coefficient; worker/sheet resolve Digital sentinel mode-aware).
-        // Slider still per-photo adjustable; see VERIFY.md.
+        altPaperProfileId = "kodak_endura_premier",  // optional harder-shoulder alternate
+        // Digital uses its independent PoLUT recipe and Digital-specific
+        // halation default. Physics defaults deliberately follow the pinned
+        // spektrafilm digest (1.0 multipliers; weak-AH low-level profile).
         digitalHalationScaleDefault = 2.0f,
-        grainScaleDefault = 0.65f,
-        grainSizeDefault = 1.25f,
+        grainScaleDefault = 1.0f,
+        grainSizeDefault = 1.0f,
         printGammaDefault = 1.0f,
         scatterScaleDefault = 1.0f,
-        halationScaleDefault = 3.0f,
+        halationScaleDefault = 1.0f,
     ),
     FUJI_C200(
         profileId = "fujifilm_c200",
@@ -138,9 +111,9 @@ enum class Film(
         iso = 200,
         accentArgb = 0xFF4FAE7BL,
         path = FilmPath.NEGATIVE_PRINT,
-        grainScaleDefault = 0.5f,
+        grainScaleDefault = 1.0f,
         grainSizeDefault = 1.0f,
-        printGammaDefault = 1.05f,
+        printGammaDefault = 1.0f,
         scatterScaleDefault = 1.0f,
         halationScaleDefault = 1.0f,
     ),
@@ -160,11 +133,11 @@ enum class Film(
         path = FilmPath.POSITIVE_SCAN,
         simLabel = "Classic Chrome",
         simVerified = true,
-        grainScaleDefault = 0.3f,
+        grainScaleDefault = 1.0f,
         grainSizeDefault = 1.0f,
         printGammaDefault = 1.0f,
-        scatterScaleDefault = 0.85f,
-        halationScaleDefault = 0.0f,
+        scatterScaleDefault = 1.0f,
+        halationScaleDefault = 1.0f,
     ),
     // --- Added from the pinned spektrafilm tree (profile info.type/target_print verified
     // in data/profiles/*.json at the pin; see docs/VERIFY.md). Paper = target_print. ---
@@ -175,10 +148,10 @@ enum class Film(
         iso = 100,
         accentArgb = 0xFF5B8DEFL,
         path = FilmPath.NEGATIVE_PRINT,
-        grainScaleDefault = 0.25f,
-        grainSizeDefault = 0.65f,
-        printGammaDefault = 1.12f,
-        scatterScaleDefault = 0.6f,
+        grainScaleDefault = 1.0f,
+        grainSizeDefault = 1.0f,
+        printGammaDefault = 1.0f,
+        scatterScaleDefault = 1.0f,
         halationScaleDefault = 1.0f,
     ),
     PORTRA_800(
@@ -188,11 +161,36 @@ enum class Film(
         iso = 800,
         accentArgb = 0xFFB07CC6L,
         path = FilmPath.NEGATIVE_PRINT,
-        simOnly = true,
-        grainScaleDefault = 0.55f,
+        grainScaleDefault = 1.0f,
         grainSizeDefault = 1.0f,
         printGammaDefault = 1.0f,
-        scatterScaleDefault = 1.25f,
+        scatterScaleDefault = 1.0f,
+        halationScaleDefault = 1.0f,
+    ),
+    PORTRA_800_PUSH1(
+        profileId = "kodak_portra_800_push1",
+        paperProfileId = "kodak_portra_endura",
+        label = "Portra 800 +1",
+        iso = 800,
+        accentArgb = 0xFFB47CD0L,
+        path = FilmPath.NEGATIVE_PRINT,
+        grainScaleDefault = 1.0f,
+        grainSizeDefault = 1.0f,
+        printGammaDefault = 1.0f,
+        scatterScaleDefault = 1.0f,
+        halationScaleDefault = 1.0f,
+    ),
+    PORTRA_800_PUSH2(
+        profileId = "kodak_portra_800_push2",
+        paperProfileId = "kodak_portra_endura",
+        label = "Portra 800 +2",
+        iso = 800,
+        accentArgb = 0xFF9B5DB6L,
+        path = FilmPath.NEGATIVE_PRINT,
+        grainScaleDefault = 1.0f,
+        grainSizeDefault = 1.0f,
+        printGammaDefault = 1.0f,
+        scatterScaleDefault = 1.0f,
         halationScaleDefault = 1.0f,
     ),
     PRO_400H(
@@ -202,9 +200,9 @@ enum class Film(
         iso = 400,
         accentArgb = 0xFF7FB5A8L,
         path = FilmPath.NEGATIVE_PRINT,
-        grainScaleDefault = 0.4f,
+        grainScaleDefault = 1.0f,
         grainSizeDefault = 1.0f,
-        printGammaDefault = 0.88f,
+        printGammaDefault = 1.0f,
         scatterScaleDefault = 1.0f,
         halationScaleDefault = 1.0f,
     ),
@@ -215,12 +213,11 @@ enum class Film(
         iso = 100,
         accentArgb = 0xFF66BB6AL,
         path = FilmPath.POSITIVE_SCAN,
-        simOnly = true,
-        grainScaleDefault = 0.35f,
+        grainScaleDefault = 1.0f,
         grainSizeDefault = 1.0f,
         printGammaDefault = 1.0f,
-        scatterScaleDefault = 0.85f,
-        halationScaleDefault = 0.0f,
+        scatterScaleDefault = 1.0f,
+        halationScaleDefault = 1.0f,
     ),
     // --- Digital-only bastibe measured-LUT sims (beta.82, owner cherry-pick).
     // No spektrafilm film profile exists for these sims; packs_sim only. ---
@@ -287,11 +284,11 @@ enum class Film(
         iso = 64,
         accentArgb = 0xFFE2574CL,
         path = FilmPath.POSITIVE_SCAN,
-        grainScaleDefault = 0.2f,
-        grainSizeDefault = 1.1f,
+        grainScaleDefault = 1.0f,
+        grainSizeDefault = 1.0f,
         printGammaDefault = 1.0f,
-        scatterScaleDefault = 0.85f,
-        halationScaleDefault = 0.2f,
+        scatterScaleDefault = 1.0f,
+        halationScaleDefault = 1.0f,
     ),
     // --- Added round: the remaining filming stocks in the same pinned spektrafilm tree.
     // Paper = each profile's info.target_print (verified in data/profiles/*.json at the pin):
@@ -305,10 +302,10 @@ enum class Film(
         iso = 160,
         accentArgb = 0xFFD8BFA3L,
         path = FilmPath.NEGATIVE_PRINT,
-        grainScaleDefault = 0.3f,
+        grainScaleDefault = 1.0f,
         grainSizeDefault = 1.0f,
-        printGammaDefault = 0.96f,
-        scatterScaleDefault = 0.75f,
+        printGammaDefault = 1.0f,
+        scatterScaleDefault = 1.0f,
         halationScaleDefault = 1.0f,
     ),
     XTRA_400(
@@ -318,9 +315,9 @@ enum class Film(
         iso = 400,
         accentArgb = 0xFF4A90D9L,
         path = FilmPath.NEGATIVE_PRINT,
-        grainScaleDefault = 0.75f,
-        grainSizeDefault = 1.3f,
-        printGammaDefault = 1.08f,
+        grainScaleDefault = 1.0f,
+        grainSizeDefault = 1.0f,
+        printGammaDefault = 1.0f,
         scatterScaleDefault = 1.0f,
         halationScaleDefault = 1.0f,
     ),
@@ -331,9 +328,9 @@ enum class Film(
         iso = 400,
         accentArgb = 0xFFFF8A3DL,
         path = FilmPath.NEGATIVE_PRINT,
-        grainScaleDefault = 0.7f,
-        grainSizeDefault = 1.3f,
-        printGammaDefault = 1.08f,
+        grainScaleDefault = 1.0f,
+        grainSizeDefault = 1.0f,
+        printGammaDefault = 1.0f,
         scatterScaleDefault = 1.0f,
         halationScaleDefault = 1.0f,
     ),
@@ -344,12 +341,11 @@ enum class Film(
         iso = 100,
         accentArgb = 0xFF7DD3FCL,
         path = FilmPath.POSITIVE_SCAN,
-        simOnly = true,
-        grainScaleDefault = 0.3f,
+        grainScaleDefault = 1.0f,
         grainSizeDefault = 1.0f,
         printGammaDefault = 1.0f,
-        scatterScaleDefault = 0.85f,
-        halationScaleDefault = 0.0f,
+        scatterScaleDefault = 1.0f,
+        halationScaleDefault = 1.0f,
     ),
     VISION3_50D(
         profileId = "kodak_vision3_50d",
@@ -359,11 +355,10 @@ enum class Film(
         accentArgb = 0xFF9FB6C3L,
         path = FilmPath.NEGATIVE_PRINT,
         altPaperProfileId = "kodak_portra_endura",
-        simOnly = true,
-        grainScaleDefault = 0.4f,
+        grainScaleDefault = 1.0f,
         grainSizeDefault = 1.0f,
         printGammaDefault = 1.0f,
-        scatterScaleDefault = 0.85f,
+        scatterScaleDefault = 1.0f,
         halationScaleDefault = 1.0f,
     ),
     VISION3_250D(
@@ -374,11 +369,10 @@ enum class Film(
         accentArgb = 0xFF7FA6B8L,
         path = FilmPath.NEGATIVE_PRINT,
         altPaperProfileId = "kodak_portra_endura",
-        simOnly = true,
-        grainScaleDefault = 0.45f,
+        grainScaleDefault = 1.0f,
         grainSizeDefault = 1.0f,
         printGammaDefault = 1.0f,
-        scatterScaleDefault = 0.9f,
+        scatterScaleDefault = 1.0f,
         halationScaleDefault = 1.0f,
     ),
     VISION3_200T(
@@ -389,11 +383,10 @@ enum class Film(
         accentArgb = 0xFFD9A05AL,
         path = FilmPath.NEGATIVE_PRINT,
         altPaperProfileId = "kodak_portra_endura",
-        simOnly = true,
-        grainScaleDefault = 0.4f,
+        grainScaleDefault = 1.0f,
         grainSizeDefault = 1.0f,
         printGammaDefault = 1.0f,
-        scatterScaleDefault = 0.95f,
+        scatterScaleDefault = 1.0f,
         halationScaleDefault = 1.0f,
     ),
     VISION3_500T(
@@ -404,11 +397,10 @@ enum class Film(
         accentArgb = 0xFFE08A3CL,
         path = FilmPath.NEGATIVE_PRINT,
         altPaperProfileId = "kodak_portra_endura",
-        simOnly = true,
-        grainScaleDefault = 0.65f,
+        grainScaleDefault = 1.0f,
         grainSizeDefault = 1.0f,
         printGammaDefault = 1.0f,
-        scatterScaleDefault = 1.15f,
+        scatterScaleDefault = 1.0f,
         halationScaleDefault = 1.0f,
     ),
     VERITA_200D(
@@ -419,8 +411,7 @@ enum class Film(
         accentArgb = 0xFFE4572EL,
         path = FilmPath.NEGATIVE_PRINT,
         altPaperProfileId = "kodak_portra_endura",
-        simOnly = true,
-        grainScaleDefault = 0.4f,
+        grainScaleDefault = 1.0f,
         grainSizeDefault = 1.0f,
         printGammaDefault = 1.0f,
         scatterScaleDefault = 1.0f,
