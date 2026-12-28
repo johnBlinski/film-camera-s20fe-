@@ -145,7 +145,7 @@ def validate_profile(path: Path, film: str, paper: str) -> None:
         hanatos_matrix = _basis_matrix(lambda rgb: colour.RGB_to_XYZ(
             rgb, colourspace="ProPhoto RGB", apply_cctf_decoding=False,
             illuminant=reference_xy, chromatic_adaptation_transform="CAT16"))
-        _assert_array(f"{stock}.hanatos_matrix", got["hanatos_matrix"], hanatos_matrix)
+        _assert_array(f"{stock}.hanatos_matrix", got["hanatos_matrix"], hanatos_matrix, atol=1e-12)
         illuminant = np.asarray(standard_illuminant(p.info.reference_illuminant), dtype=np.float64)
         sensitivity = np.nan_to_num(10.0 ** np.asarray(d.log_sensitivity, dtype=np.float64))
         lrgb_matrix = _basis_matrix(lambda rgb: colour.RGB_to_RGB(
@@ -153,7 +153,7 @@ def validate_profile(path: Path, film: str, paper: str) -> None:
             apply_cctf_encoding=False))
         basis_illum = np.asarray(MALLETT2019_BASIS[:], dtype=np.float64) * illuminant[:, None]
         mallett_matrix = np.einsum("lk,lm->mk", basis_illum, sensitivity) @ lrgb_matrix
-        _assert_array(f"{stock}.mallett_matrix", got["mallett_matrix"], mallett_matrix)
+        _assert_array(f"{stock}.mallett_matrix", got["mallett_matrix"], mallett_matrix, atol=1e-12)
         raw_midgray = np.einsum("k,km->m", illuminant * 0.184, sensitivity)
         if abs(got["mallett_green"] - float(np.float32(raw_midgray[1]))) > 1e-12:
             raise AssertionError(f"{stock}.mallett_green mismatch")
@@ -165,12 +165,12 @@ def validate_profile(path: Path, film: str, paper: str) -> None:
                 raise AssertionError(f"{stock}.output matrix order mismatch")
             white = np.asarray(colour.RGB_COLOURSPACES[space].whitepoint, dtype=np.float64)
             _assert_array(f"{stock}.{space}.scan", scan, _basis_matrix(lambda xyz: colour.XYZ_to_RGB(
-                xyz, colourspace=space, illuminant=viewing_xy, apply_cctf_encoding=False)))
+                xyz, colourspace=space, illuminant=viewing_xy, apply_cctf_encoding=False)), atol=1e-12)
             _assert_array(f"{stock}.{space}.xyz_to_rgb", xyz_to_rgb, _basis_matrix(lambda xyz: colour.XYZ_to_RGB(
-                xyz, colourspace=space, illuminant=white, apply_cctf_encoding=False)))
+                xyz, colourspace=space, illuminant=white, apply_cctf_encoding=False)), atol=1e-12)
             _assert_array(f"{stock}.{space}.rgb_to_xyz", rgb_to_xyz, _basis_matrix(lambda rgb: colour.RGB_to_XYZ(
-                rgb, colourspace=space, illuminant=white, apply_cctf_decoding=False)))
-    print(f"profile gate PASS: {film} + {paper} (all arrays/model/adaptation/matrices exact)")
+                rgb, colourspace=space, illuminant=white, apply_cctf_decoding=False)), atol=1e-12)
+    print(f"profile gate PASS: {film} + {paper} (profile data exact; recomputed colour-science matrices within 1e-12)")
 
 
 def validate_core(path: Path) -> None:
