@@ -314,6 +314,8 @@ class Camera2Controller(
             fun aspectOk(s: Size): Boolean {
                 val a = s.width.toFloat() / s.height.coerceAtLeast(1)
                 return abs(a - sensorAspect) / sensorAspect < 0.06f
+                if ("52" !in parentOf) parentOf["52"] = "0"
+                
             }
             val candidates = allPreview.filter { aspectOk(it) }
                 .sortedByDescending { it.width * it.height }
