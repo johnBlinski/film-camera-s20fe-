@@ -509,11 +509,18 @@ fun ViewerScreen(
         RedevelopSheet(
             dngPath = keptDngPath,
             photoKey = currentUri.toString(),
+            photoUri = currentUri,
+            refreshKey = refreshKey,
             initialFilm = Film.fromLabel(currentMeta?.film),
             isDeveloping = redevelopProgress[currentUri.toString()] != null,
             onDismiss = { showRedevelop = false },
             onDevelop = { film, ev, gamutInt, rotationCw, tweaks ->
                 showRedevelop = false
+                if (keptDngPath != null) onRedevelop(currentUri, film, keptDngPath, ev, gamutInt, rotationCw, tweaks)
+            },
+            onPreviewDevelop = { film, ev, gamutInt, rotationCw, tweaks ->
+                // workflow.auto_preview: enqueue WITHOUT closing the sheet; the
+                // preview zone at the top picks up the fresh render via refreshKey.
                 if (keptDngPath != null) onRedevelop(currentUri, film, keptDngPath, ev, gamutInt, rotationCw, tweaks)
             },
         )
@@ -919,10 +926,13 @@ data class RedevelopTweaks(
 private fun RedevelopSheet(
     dngPath: String?,
     photoKey: String,
+    photoUri: android.net.Uri?,
+    refreshKey: Int,
     initialFilm: Film? = null,
     isDeveloping: Boolean = false,
     onDismiss: () -> Unit,
     onDevelop: (Film, Float, Int, Int, RedevelopTweaks) -> Unit,
+    onPreviewDevelop: (Film, Float, Int, Int, RedevelopTweaks) -> Unit = { _, _, _, _, _ -> },
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
@@ -930,6 +940,15 @@ private fun RedevelopSheet(
     val developDesc = stringResource(R.string.develop)
     val evResetDesc = stringResource(R.string.redevelop_ev_reset)
     val reduceMotion = rememberReduceMotionFromSettings()
+    // Live preview zone: decodes the currently developed JPEG (sampled) and
+    // reloads it whenever an in-place re-develop lands (refreshKey bump), so
+    // with Auto preview on a slider change is visible at the top in seconds.
+    var previewBmp by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
+    LaunchedEffect(photoUri, refreshKey) {
+        val uri = photoUri ?: return@LaunchedEffect
+        val decoded = withContext(Dispatchers.IO) { decodeSampled(context, uri, maxPx = 1400) }
+        if (decoded != null) previewBmp = decoded
+    }
     // Last applied re-develop settings for this photo: re-opening the sheet shows the
     // exact film/EV/sliders that produced the image on screen instead of defaults.
     val saved = remember(photoKey) { Prefs.redevelopState(context, photoKey) }
@@ -1102,6 +1121,12 @@ private fun RedevelopSheet(
                 // explicit parity output-space override was restored.
                 base["io.output_color_space"] = if (gamutIndex == 1) "Display P3" else "sRGB"
             }
+            // App UX default: Auto preview ON so slider changes are visible in
+            // the sheet's preview zone. The reference default is OFF; an
+            // explicitly saved OFF (stored in the overrides diff) is respected.
+            val savedExplicitAutoPreview = sameSaved && saved!!.spektraOverrides.isNotBlank() &&
+                SpektraDevelop.parseKv(saved.spektraOverrides).containsKey("workflow.auto_preview")
+            if (!savedExplicitAutoPreview) base["workflow.auto_preview"] = "1"
             spektraValues.clear()
             spektraValues.putAll(base)
             if (autoPreviewInit) autoPreviewRev++ else autoPreviewInit = true
@@ -1275,23 +1300,24 @@ private fun RedevelopSheet(
             spektraOverrides = spektraOv,
         )
         if (closeSheet) onDevelop(selected, ev, gamutIndex, rotationCw, tweaks)
+        else onPreviewDevelop(selected, ev, gamutIndex, rotationCw, tweaks)
     }
     // workflow.auto_preview (reference GUI: re-develop after every parameter
-    // change): the sheet is modal, so the faithful port is an automatic Develop
-    // tap — after 1 s without changes it runs the same close-and-develop flow,
-    // shows the shared progress pill, and the saved state restores every slider
-    // when the sheet is reopened for the next tweak.
+    // change): after 1 s without changes it enqueues a re-develop WITHOUT
+    // closing the sheet — the fresh render replaces the preview zone at the
+    // top when the job lands, so the tweak loop stays in place.
     val autoPreviewOn = SpektraDevelop.isBoolTrue(spektraValues["workflow.auto_preview"] ?: "0")
     LaunchedEffect(autoPreviewOn, autoPreviewRev, isDeveloping) {
         if (!autoPreviewOn || autoPreviewRev == 0 || autoPreviewRev == autoPreviewApplied) return@LaunchedEffect
         if (dngPath == null || isDeveloping) return@LaunchedEffect
         delay(1000)
         autoPreviewApplied = autoPreviewRev
-        applyRedevelop(true)
+        applyRedevelop(false)
     }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val ctx = LocalContext.current
+        val sheetMaxHeight = maxHeight  // preview zone sizing (not readable inside nested scopes)
         // Scrim is a sibling *behind* the sheet, not a clickable parent: taps on
         // the scrollable sheet (the controls, the Develop button) can never fall
         // through to it and silently dismiss the sheet.
@@ -1318,64 +1344,64 @@ private fun RedevelopSheet(
                     interactionSource = remember { MutableInteractionSource() },
                 ) {},
         ) {
-            Column(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.fillMaxSize()) {
                 Box(
-                    Modifier.align(Alignment.CenterHorizontally).padding(top = 8.dp, bottom = 2.dp)
+                    Modifier.align(Alignment.CenterHorizontally).padding(top = 6.dp, bottom = 0.dp)
                         .size(width = 36.dp, height = 4.dp)
                         .clip(RoundedCornerShape(50))
                         .background(Color.White.copy(alpha = 0.3f)),
                 )
-                Text(
-                    stringResource(R.string.redevelop_as),
-                    fontFamily = FilmTokens.displayFont(), color = Color.White,
-                    modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 6.dp), maxLines = 1, softWrap = false,
-                )
-                if (dngPath == null) {
-                    Text(
-                        stringResource(R.string.redevelop_unavailable), color = Muted55, style = FilmTokens.CaptionStyle,
-                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp), maxLines = 2,
-                    )
-                    Box(modifier = Modifier.padding(bottom = bottomSystemInset() + 12.dp))
-                } else {
-                    if (modeMismatch) {
-                        Text(
-                            "Originally developed in ${if (savedMode == EngineMode.DIGITAL_SIM) "Digital" else "Spektra"} — engine-specific sliders reset",
-                            color = Muted55, style = FilmTokens.CaptionStyle,
-                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp), maxLines = 2,
+                // ---- Live preview zone: the developed image, top of the sheet ----
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(sheetMaxHeight * 0.30f)
+                        .background(Color.Black),
+                ) {
+                    val pb = previewBmp
+                    if (pb != null) {
+                        Image(
+                            bitmap = pb.asImageBitmap(),
+                            contentDescription = "Preview of the developed photo",
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.fillMaxSize(),
                         )
-                    }
-                    // beta.83: cross-mode re-develop toggle (same DNG, either engine)
-                    Box(modifier = Modifier.padding(horizontal = 20.dp)) {
-                        IosSegmented(
-                            options = EngineMode.entries.map { it.displayLabel() },
-                            selected = if (effectiveMode == EngineMode.DIGITAL_SIM) 1 else 0,
-                            accent = accent,
-                            reduceMotion = reduceMotion,
-                            description = "Engine mode",
-                        ) { idx ->
-                            val target = if (idx == 1) EngineMode.DIGITAL_SIM else EngineMode.SPEKTRAFILM
-                            if (target != effectiveMode) {
-                                effectiveMode = target
-                                if (target == EngineMode.DIGITAL_SIM) {
-                                    selected = selected.counterpartForMode(true)
-                                } else if (selected.simOnly) {
-                                    selected = selected.counterpartForMode(false)
-                                }
-                                paperIndex = 0
-                            }
+                    } else {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Text("Loading preview…", color = Muted55, style = FilmTokens.CaptionStyle, maxLines = 1, softWrap = false)
                         }
                     }
-                    Text(
-                        when (effectiveMode) {
-                            EngineMode.DIGITAL_SIM -> "Digital film recipes: measured color LUT cores on a neutral digital base — no virtual negative."
-                            else -> "Physical film simulation: RAW exposes a virtual negative (measured film curves), then prints and scans — grain and halation formed in the negative."
-                        },
-                        color = Muted55, style = FilmTokens.CaptionStyle,
-                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
-                    )
-                    Spacer(Modifier.height(8.dp))
+                    // In-place re-develop progress, bottom-end of the preview.
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = isDeveloping,
+                        enter = fadeIn(),
+                        exit = fadeOut(),
+                        modifier = Modifier.align(Alignment.BottomEnd).padding(10.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.glass(RoundedCornerShape(50)).padding(horizontal = 12.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(13.dp), color = accent, strokeWidth = 1.5.dp,
+                                trackColor = accent.copy(alpha = 0.25f),
+                            )
+                            Text("Developing", color = Color.White, style = FilmTokens.CaptionStyle, maxLines = 1, softWrap = false)
+                        }
+                    }
+                }
+                if (dngPath == null) {
+                    Box(modifier = Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                        Text(
+                            stringResource(R.string.redevelop_unavailable), color = Muted55, style = FilmTokens.CaptionStyle,
+                            modifier = Modifier.padding(horizontal = 20.dp), maxLines = 2,
+                        )
+                    }
+                    Box(modifier = Modifier.padding(bottom = bottomSystemInset() + 12.dp))
+                } else {
                     // Film picker stays pinned so changing stock never loses your place.
-                    BoxWithConstraints(modifier = Modifier.fillMaxWidth().height(84.dp)) {
+                    BoxWithConstraints(modifier = Modifier.fillMaxWidth().height(54.dp)) {
                         val sidePad = ((maxWidth - 220.dp) / 2).coerceAtLeast(16.dp)
                         HorizontalPager(
                             state = pagerState,
@@ -1399,9 +1425,9 @@ private fun RedevelopSheet(
                                 Text(
                                     f.displayLabel(effectiveMode == EngineMode.DIGITAL_SIM), fontFamily = FilmTokens.displayFont(),
                                     color = lerp(Muted55, Color(f.accentArgb), t),
-                                    fontSize = (17.0 + 6.0 * t).sp, maxLines = 1, softWrap = false,
+                                    fontSize = (15.0 + 4.0 * t).sp, maxLines = 1, softWrap = false,
                                 )
-                                Text("ISO ${f.iso}", style = FilmTokens.DataTextStyle, color = Muted55.copy(alpha = t),
+                                Text("ISO ${f.iso}", style = FilmTokens.DataTextStyle.copy(fontSize = 9.sp), color = Muted55.copy(alpha = t),
                                     maxLines = 1, softWrap = false)
                             }
                         }
@@ -1414,7 +1440,52 @@ private fun RedevelopSheet(
                             .verticalScroll(rememberScrollState())
                             .padding(horizontal = 16.dp),
                     ) {
-                        Spacer(Modifier.height(12.dp))
+                        Spacer(Modifier.height(8.dp))
+
+                        // ---- Engine (cross-mode re-develop toggle) ----
+                        RedevelopCard(
+                            title = "Engine",
+                            summary = if (effectiveMode == EngineMode.DIGITAL_SIM) "Digital" else "Spektra",
+                            expanded = openSection == "engine",
+                            hasChanges = false,
+                            accent = accent, reduceMotion = reduceMotion,
+                            onToggle = { openSection = if (openSection == "engine") null else "engine" },
+                        ) {
+                            IosSegmented(
+                                options = EngineMode.entries.map { it.displayLabel() },
+                                selected = if (effectiveMode == EngineMode.DIGITAL_SIM) 1 else 0,
+                                accent = accent,
+                                reduceMotion = reduceMotion,
+                                description = "Engine mode",
+                            ) { idx ->
+                                val target = if (idx == 1) EngineMode.DIGITAL_SIM else EngineMode.SPEKTRAFILM
+                                if (target != effectiveMode) {
+                                    effectiveMode = target
+                                    if (target == EngineMode.DIGITAL_SIM) {
+                                        selected = selected.counterpartForMode(true)
+                                    } else if (selected.simOnly) {
+                                        selected = selected.counterpartForMode(false)
+                                    }
+                                    paperIndex = 0
+                                }
+                            }
+                            Text(
+                                when (effectiveMode) {
+                                    EngineMode.DIGITAL_SIM -> "Digital film recipes: measured color LUT cores on a neutral digital base — no virtual negative."
+                                    else -> "Physical film simulation: RAW exposes a virtual negative (measured film curves), then prints and scans — grain and halation formed in the negative."
+                                },
+                                color = Muted55, style = FilmTokens.CaptionStyle,
+                                modifier = Modifier.padding(top = 8.dp),
+                            )
+                            if (modeMismatch) {
+                                Text(
+                                    "Originally developed in ${if (savedMode == EngineMode.DIGITAL_SIM) "Digital" else "Spektra"} — engine-specific sliders reset",
+                                    color = Muted55, style = FilmTokens.CaptionStyle,
+                                    modifier = Modifier.padding(top = 4.dp), maxLines = 2,
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(10.dp))
 
                         // ---- Exposure ----
                         RedevelopCard(
@@ -1805,7 +1876,7 @@ private fun RedevelopCard(
                 .fillMaxWidth()
                 .clickable(interactionSource = interaction, indication = null, onClick = onToggle)
                 .semantics { contentDescription = "$title, $summary" }
-                .padding(horizontal = 16.dp, vertical = 13.dp),
+                .padding(horizontal = 16.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(modifier = Modifier.weight(1f)) {
@@ -1845,7 +1916,7 @@ private fun RedevelopCard(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
+                    .padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
             ) {
                 content()
             }
@@ -1859,7 +1930,7 @@ private fun RedevelopGroupLabel(text: String) {
     Text(
         text, style = FilmTokens.CaptionStyle, color = Muted55,
         maxLines = 1, softWrap = false,
-        modifier = Modifier.padding(top = 8.dp, bottom = 8.dp),
+        modifier = Modifier.padding(top = 12.dp, bottom = 4.dp),
     )
 }
 
@@ -1885,7 +1956,7 @@ private fun RedevelopLabelRow(label: String, valueText: String) {
 @Composable
 private fun RedevelopToggleRow(label: String, checked: Boolean, accent: Color, description: String, onChange: (Boolean) -> Unit) {
     Row(
-        modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp),
+        modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
