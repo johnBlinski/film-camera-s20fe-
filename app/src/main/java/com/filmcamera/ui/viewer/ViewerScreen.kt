@@ -112,6 +112,7 @@ import com.filmcamera.ui.theme.bottomSystemInset
 import com.filmcamera.ui.theme.topSystemInset
 import com.filmcamera.work.MediaSaver
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -508,6 +509,7 @@ fun ViewerScreen(
             dngPath = keptDngPath,
             photoKey = currentUri.toString(),
             initialFilm = Film.fromLabel(currentMeta?.film),
+            isDeveloping = redevelopProgress[currentUri.toString()] != null,
             onDismiss = { showRedevelop = false },
             onDevelop = { film, ev, gamutInt, rotationCw, tweaks ->
                 showRedevelop = false
@@ -917,6 +919,7 @@ private fun RedevelopSheet(
     dngPath: String?,
     photoKey: String,
     initialFilm: Film? = null,
+    isDeveloping: Boolean = false,
     onDismiss: () -> Unit,
     onDevelop: (Film, Float, Int, Int, RedevelopTweaks) -> Unit,
 ) {
@@ -959,6 +962,14 @@ private fun RedevelopSheet(
     val spektraValues = remember { mutableStateMapOf<String, String>() }
     var spektraDefaults by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     val spektraSpecs = remember(context) { loadSpektraManifestSpecs(context) }
+    // workflow.auto_preview (reference GUI behavior): re-develop automatically
+    // after every parity-relevant change, without closing the sheet. Rev counts
+    // changes since open; Applied is the last revision sent to the engine.
+    var autoPreviewRev by remember { mutableIntStateOf(0) }
+    var autoPreviewApplied by remember { mutableIntStateOf(0) }
+    // The pack-load effect also runs on the sheet's initial load — that must
+    // not fire a develop, only film/paper switches after it should.
+    var autoPreviewInit by remember { mutableStateOf(false) }
     // Extra develop EV on top of the automatic baseline (0 = unchanged). Lets a dark
     // shot be rescued at re-develop time instead of being thrown away.
     var ev by remember { mutableStateOf(saved?.ev ?: 0f) }
@@ -1113,6 +1124,7 @@ private fun RedevelopSheet(
             }
             spektraValues.clear()
             spektraValues.putAll(base)
+            if (autoPreviewInit) autoPreviewRev++ else autoPreviewInit = true
         }
     }
     val evAnnounced = when {
@@ -1187,6 +1199,116 @@ private fun RedevelopSheet(
     val diffusionChanged = diffusionStrength != 0f || diffusionFamily != 0 || diffusionSize != 1f || diffusionWarmth != 0f
     fun summarize(changes: List<String>): String =
         if (changes.isEmpty()) "Stock defaults" else changes.joinToString(" · ")
+
+    // Shared primary action: the pinned Develop button and the
+    // workflow.auto_preview trigger both persist the current sheet state and
+    // enqueue a re-develop with the same payload (closeSheet closes the sheet).
+    val applyRedevelop: (Boolean) -> Unit = { closeSheet ->
+        val paperPid = selected.paperOptions().getOrNull(paperIndex) ?: selected.paperProfileId ?: ""
+        val spektraOv = if (effectiveMode == EngineMode.SPEKTRAFILM) {
+            SpektraDevelop.formatOverrides(spektraValues, spektraDefaults)
+        } else ""
+        // Remember every slider/value for this photo so if the
+        // output is off, re-opening the sheet shows what was used.
+        Prefs.saveRedevelopState(
+            context, photoKey,
+            Prefs.RedevelopState(
+                filmProfileId = selected.profileId,
+                ev = ev,
+                gamut = gamutIndex,
+                rotationIndex = rotationIndex,
+                paperProfileId = paperPid,
+                halationScale = halationScale,
+                grainScale = grainScale,
+                bloomScale = bloomScale,
+                caScale = caScale,
+                printExposureCompensationEv = printExpEv,
+                autoPrintExposure = autoPrint,
+                scatterScale = scatterScale,
+                halationSize = halationSize,
+                boostScale = boostScale,
+                grainSize = grainSize,
+                dirAmount = dirAmount,
+                dirSpread = dirSpread,
+                unsharpScale = unsharpScale,
+                bwCorrection = bwCorrection,
+                printGamma = printGamma,
+                printGammaR = printGammaR,
+                printGammaG = printGammaG,
+                printGammaB = printGammaB,
+                lensBlurUm = lensBlurUm,
+                scannerBlurUm = scannerBlurUm,
+                viewGlare = viewGlare,
+                preflashExposure = preflashExposure,
+                preflashM = preflashM,
+                preflashY = preflashY,
+                filtrationM = filtrationM,
+                filtrationY = filtrationY,
+                diffusionStrength = diffusionStrength,
+                diffusionFamily = diffusionFamily,
+                diffusionSize = diffusionSize,
+                diffusionWarmth = diffusionWarmth,
+                starFilterType = starFilterType,
+                engineMode = effectiveMode.name,
+                drMode = drMode,
+                claritySteps = claritySteps,
+                spektraOverrides = spektraOv,
+            ),
+        )
+        val rotationCw = if (rotationIndex == 0) -1 else (rotationIndex - 1) * 90
+        val tweaks = RedevelopTweaks(
+            halationScale = halationScale,
+            grainScale = grainScale,
+            bloomScale = bloomScale,
+            caScale = caScale,
+            printExposureCompensationEv = printExpEv,
+            autoPrintExposure = autoPrint,
+            scatterScale = scatterScale,
+            halationSize = halationSize,
+            boostScale = boostScale,
+            grainSize = grainSize,
+            dirAmount = dirAmount,
+            dirSpread = dirSpread,
+            unsharpScale = unsharpScale,
+            bwCorrection = bwCorrection,
+            printGamma = printGamma,
+            printGammaR = printGammaR,
+            printGammaG = printGammaG,
+            printGammaB = printGammaB,
+            lensBlurUm = lensBlurUm,
+            scannerBlurUm = scannerBlurUm,
+            viewGlare = viewGlare,
+            preflashExposure = preflashExposure,
+            preflashM = preflashM,
+            preflashY = preflashY,
+            filtrationM = filtrationM,
+            filtrationY = filtrationY,
+            diffusionStrength = diffusionStrength,
+            diffusionFamily = diffusionFamily,
+            diffusionSize = diffusionSize,
+            diffusionWarmth = diffusionWarmth,
+            starFilterType = starFilterType,
+            paperProfileId = paperPid,
+            engineMode = effectiveMode,
+            drMode = drMode,
+            claritySteps = claritySteps,
+            spektraOverrides = spektraOv,
+        )
+        if (closeSheet) onDevelop(selected, ev, gamutIndex, rotationCw, tweaks)
+    }
+    // workflow.auto_preview (reference GUI: re-develop after every parameter
+    // change): the sheet is modal, so the faithful port is an automatic Develop
+    // tap — after 1 s without changes it runs the same close-and-develop flow,
+    // shows the shared progress pill, and the saved state restores every slider
+    // when the sheet is reopened for the next tweak.
+    val autoPreviewOn = SpektraDevelop.isBoolTrue(spektraValues["workflow.auto_preview"] ?: "0")
+    LaunchedEffect(autoPreviewOn, autoPreviewRev, isDeveloping) {
+        if (!autoPreviewOn || autoPreviewRev == 0 || autoPreviewRev == autoPreviewApplied) return@LaunchedEffect
+        if (dngPath == null || isDeveloping) return@LaunchedEffect
+        delay(1000)
+        autoPreviewApplied = autoPreviewRev
+        applyRedevelop(true)
+    }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val ctx = LocalContext.current
@@ -1358,6 +1480,7 @@ private fun RedevelopSheet(
                                     ev = it
                                     spektraValues["camera.exposure_compensation_ev"] =
                                         SpektraDevelop.formatNumber(it.toDouble())
+                                    autoPreviewRev++
                                 },
                                 accent = accent,
                                 hapticsOn = Prefs.haptics,
@@ -1398,6 +1521,7 @@ private fun RedevelopSheet(
                                 gamutIndex = it.coerceIn(0, 1)
                                 spektraValues["io.output_color_space"] =
                                     if (gamutIndex == 1) "Display P3" else "sRGB"
+                                autoPreviewRev++
                             }
                             if (effectiveMode == EngineMode.DIGITAL_SIM) {
                                 Spacer(Modifier.height(14.dp))
@@ -1420,15 +1544,18 @@ private fun RedevelopSheet(
                                 accent = accent,
                                 reduceMotion = reduceMotion,
                                 description = "Rotation",
-                            ) { rotationIndex = it.coerceIn(0, 4) }
+                            ) { rotationIndex = it.coerceIn(0, 4); autoPreviewRev++ }
                         }
                         Spacer(Modifier.height(10.dp))
 
                         if (effectiveMode == EngineMode.SPEKTRAFILM) {
                             // ---- Spektrafilm parity sections (manifest-driven) ----
+                            val scanFilmNow = SpektraDevelop.isBoolTrue(spektraValues["io.scan_film"] ?: "0")
                             val paperPidNow = selected.paperOptions().getOrNull(paperIndex)
                                 ?: selected.paperProfileId ?: ""
-                            if (selected.path == FilmPath.NEGATIVE_PRINT && selected.paperOptions().size > 1) {
+                            // Scan-film mode shows the developed film directly (no print
+                            // stage), so the paper picker has no effect and is hidden.
+                            if (selected.path == FilmPath.NEGATIVE_PRINT && selected.paperOptions().size > 1 && !scanFilmNow) {
                                 RedevelopCard(
                                     title = "Print paper",
                                     summary = Film.paperLabel(paperPidNow),
@@ -1454,21 +1581,22 @@ private fun RedevelopSheet(
                                     modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
                                 )
                             } else {
-                                val scanFilmNow = SpektraDevelop.isBoolTrue(spektraValues["io.scan_film"] ?: "0")
                                 val visibleSpecs = spektraSpecs.filter { spec ->
                                     spec.path !in setOf(
                                         "selection.film_stock", "selection.print_paper",
                                         "io.input_color_space", "io.input_cctf_decoding",
-                                        "workflow.auto_preview",
                                     ) && (!spec.negativeOnly || selected.path == FilmPath.NEGATIVE_PRINT || scanFilmNow)
                                 }
-                                val sectionOrder = listOf("camera", "film", "print", "scan", "spectral", "output", "advanced")
+                                val sectionOrder = listOf("camera", "film", "print", "scan", "spectral", "output", "workflow", "advanced")
                                 val sectionTitles = mapOf(
                                     "camera" to "Camera", "film" to "Film", "print" to "Print",
                                     "scan" to "Scan", "spectral" to "Spectral", "output" to "Output",
-                                    "advanced" to "Advanced",
+                                    "workflow" to "Workflow", "advanced" to "Advanced",
                                 )
                                 for (section in sectionOrder) {
+                                    // Scan-film mode bypasses the print stage entirely:
+                                    // every enlarger/paper control is a no-op, hide the card.
+                                    if (section == "print" && scanFilmNow) continue
                                     val sectionSpecs = visibleSpecs.filter { it.section == section }
                                     if (sectionSpecs.isEmpty()) continue
                                     val changedCount = sectionSpecs.count { spec ->
@@ -1494,6 +1622,7 @@ private fun RedevelopSheet(
                                                 accent = accent,
                                                 onChange = { path, value ->
                                                     spektraValues[path] = value
+                                                    if (path != "workflow.auto_preview") autoPreviewRev++
                                                     if (path == "camera.exposure_compensation_ev") {
                                                         ev = value.toDoubleOrNull()?.toFloat() ?: ev
                                                     }
@@ -1659,99 +1788,7 @@ private fun RedevelopSheet(
                                 .height(52.dp)
                                 .clickable {
                                     CrashReporter.diag(ctx, "sheet: Develop tap")
-                                    val paperPid = selected.paperOptions().getOrNull(paperIndex) ?: selected.paperProfileId ?: ""
-                                    val spektraOv = if (effectiveMode == EngineMode.SPEKTRAFILM) {
-                                        SpektraDevelop.formatOverrides(spektraValues, spektraDefaults)
-                                    } else ""
-                                    // Remember every slider/value for this photo so if the
-                                    // output is off, re-opening the sheet shows what was used.
-                                    Prefs.saveRedevelopState(
-                                        ctx, photoKey,
-                                        Prefs.RedevelopState(
-                                            filmProfileId = selected.profileId,
-                                            ev = ev,
-                                            gamut = gamutIndex,
-                                            rotationIndex = rotationIndex,
-                                            paperProfileId = paperPid,
-                                            halationScale = halationScale,
-                                            grainScale = grainScale,
-                                            bloomScale = bloomScale,
-                                            caScale = caScale,
-                                            printExposureCompensationEv = printExpEv,
-                                            autoPrintExposure = autoPrint,
-                                            scatterScale = scatterScale,
-                                            halationSize = halationSize,
-                                            boostScale = boostScale,
-                                            grainSize = grainSize,
-                                            dirAmount = dirAmount,
-                                            dirSpread = dirSpread,
-                                            unsharpScale = unsharpScale,
-                                            bwCorrection = bwCorrection,
-                                            printGamma = printGamma,
-                                            printGammaR = printGammaR,
-                                            printGammaG = printGammaG,
-                                            printGammaB = printGammaB,
-                                            lensBlurUm = lensBlurUm,
-                                            scannerBlurUm = scannerBlurUm,
-                                            viewGlare = viewGlare,
-                                            preflashExposure = preflashExposure,
-                                            preflashM = preflashM,
-                                            preflashY = preflashY,
-                                            filtrationM = filtrationM,
-                                            filtrationY = filtrationY,
-                                            diffusionStrength = diffusionStrength,
-                                            diffusionFamily = diffusionFamily,
-                                            diffusionSize = diffusionSize,
-                                            diffusionWarmth = diffusionWarmth,
-                                            starFilterType = starFilterType,
-                                            engineMode = effectiveMode.name,
-                                            drMode = drMode,
-                                            claritySteps = claritySteps,
-                                            spektraOverrides = spektraOv,
-                                        ),
-                                    )
-                                    onDevelop(
-                                        selected, ev, gamutIndex,
-                                        if (rotationIndex == 0) -1 else (rotationIndex - 1) * 90,
-                                        RedevelopTweaks(
-                                            halationScale = halationScale,
-                                            grainScale = grainScale,
-                                            bloomScale = bloomScale,
-                                            caScale = caScale,
-                                            printExposureCompensationEv = printExpEv,
-                                            autoPrintExposure = autoPrint,
-                                            scatterScale = scatterScale,
-                                            halationSize = halationSize,
-                                            boostScale = boostScale,
-                                            grainSize = grainSize,
-                                            dirAmount = dirAmount,
-                                            dirSpread = dirSpread,
-                                            unsharpScale = unsharpScale,
-                                            bwCorrection = bwCorrection,
-                                            printGamma = printGamma,
-                                            printGammaR = printGammaR,
-                                            printGammaG = printGammaG,
-                                            printGammaB = printGammaB,
-                                            lensBlurUm = lensBlurUm,
-                                            scannerBlurUm = scannerBlurUm,
-                                            viewGlare = viewGlare,
-                                            preflashExposure = preflashExposure,
-                                            preflashM = preflashM,
-                                            preflashY = preflashY,
-                                            filtrationM = filtrationM,
-                                            filtrationY = filtrationY,
-                                            diffusionStrength = diffusionStrength,
-                                            diffusionFamily = diffusionFamily,
-                                            diffusionSize = diffusionSize,
-                                            diffusionWarmth = diffusionWarmth,
-                                            starFilterType = starFilterType,
-                                            paperProfileId = paperPid,
-                                            engineMode = effectiveMode,
-                                            drMode = drMode,
-                                            claritySteps = claritySteps,
-                                            spektraOverrides = spektraOv,
-                                        ),
-                                    )
+                                    applyRedevelop(true)
                                 }
                                 .background(accent, RoundedCornerShape(50))
                                 .semantics { contentDescription = developDesc },
