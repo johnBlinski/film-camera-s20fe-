@@ -1964,6 +1964,21 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
       dump.write((const char*)img.px.data(), (std::streamsize)(img.px.size() * sizeof(float)));
     }
   }
+  if (parityActive && std::getenv("FC_INPUT_F32")) {
+    // Verification hook: replace the decoded frame with a synthetic
+    // ProPhoto-linear image (color-patch signature tests). Not used in
+    // production; the parity chain then runs on exactly these pixels.
+    std::ifstream fin(std::getenv("FC_INPUT_F32"), std::ios::binary);
+    if (fin) {
+      int32_t wh[2] = {0, 0};
+      fin.read((char*)wh, sizeof(wh));
+      if (wh[0] > 0 && wh[1] > 0) {
+        Image3 in(wh[0], wh[1]);
+        fin.read((char*)in.px.data(), (std::streamsize)(in.px.size() * sizeof(float)));
+        if (fin.good()) img = std::move(in);
+      }
+    }
+  }
   const float filmScale = std::pow(2.f, prm.filmEv);
   float starWhiteScale = 1.0f;
   bool filmScaleApplied = false;
