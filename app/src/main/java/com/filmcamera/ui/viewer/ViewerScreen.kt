@@ -989,7 +989,7 @@ private fun RedevelopSheet(
     var caScale by remember { mutableStateOf(saved?.caScale ?: 0f) }
     // Wave 1-3 controls (defaults = stock behaviour):
     var printExpEv by remember { mutableStateOf(saved?.printExposureCompensationEv ?: 0f) }
-    var autoPrint by remember { mutableStateOf(engPick(saved?.autoPrintExposure, effectiveMode != EngineMode.DIGITAL_SIM && !Prefs.realisticLighting)) }
+    var autoPrint by remember { mutableStateOf(engPick(saved?.autoPrintExposure, effectiveMode != EngineMode.DIGITAL_SIM)) }
     var scatterScale by remember { mutableStateOf(engPick(saved?.scatterScale, selected.scatterScaleDefault)) }
     var halationSize by remember { mutableStateOf(engPick(saved?.halationSize, 1f)) }
     var boostScale by remember { mutableStateOf(engPick(saved?.boostScale, 1f)) }

@@ -310,43 +310,6 @@ fun CameraScreen(
                     tint = if (state.grid != GridType.OFF) Color(state.film.accentArgb) else Color.White,
                     modifier = Modifier.align(Alignment.TopEnd).padding(12.dp),
                 )
-                // Realistic lighting toggle: glass circle with three 45-degree
-                // stripes, beside Grid at top-end. Enables as-metered exposure
-                // (Auto print exposure OFF) for the next shot.
-                var realisticOn by remember { mutableStateOf(runCatching { Prefs.realisticLighting }.getOrDefault(false)) }
-                val haptic = LocalHapticFeedback.current
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(top = 12.dp, end = 68.dp)
-                        .size(48.dp)
-                        .clip(CircleShape)
-                        .background(Color(0xFF1C1C1E).copy(alpha = 0.85f))
-                        .border(1.dp, Color.White.copy(alpha = 0.12f), CircleShape)
-                        .clickable {
-                            realisticOn = !realisticOn
-                            Prefs.realisticLighting = realisticOn
-                            if (runCatching { Prefs.haptics }.getOrDefault(true)) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        }
-                        .semantics { contentDescription = "Realistic lighting" },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Canvas(modifier = Modifier.size(22.dp)) {
-                        val color = if (realisticOn) Color(state.film.accentArgb) else Color.White
-                        val sw = 2.dp.toPx()
-                        val step = 6.dp.toPx()
-                        for (i in -1..1) {
-                            val offset = i * step
-                            drawLine(
-                                color = color,
-                                start = Offset(size.width * 0.15f + offset, size.height * 0.85f + offset),
-                                end = Offset(size.width * 0.85f + offset, size.height * 0.15f + offset),
-                                strokeWidth = sw,
-                                cap = StrokeCap.Round,
-                            )
-                        }
-                    }
-                }
                 GlassIconButton(
                     onClick = { viewModel.setFlashOn(state.flash != FlashMode.On) },
                     icon = DockIcon.FLASH,
